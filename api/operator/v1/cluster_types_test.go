@@ -201,3 +201,14 @@ func TestVTCluster_PrefixedName(t *testing.T) {
 	f("myapp", true, vmv1beta1.ClusterComponentInsert, "myapp-vtinsert")
 	f("myapp", true, vmv1beta1.ClusterComponentStorage, "myapp-vtstorage")
 }
+
+func TestClusterServiceNames(t *testing.T) {
+	f := func(cr interface{ Validate() error }) {
+		t.Helper()
+		assert.ErrorContains(t, cr.Validate(), `serviceSpec.metadata.name="extra" is already used`)
+	}
+
+	extra := &vmv1beta1.AdditionalServiceSpec{EmbeddedObjectMetadata: vmv1beta1.EmbeddedObjectMetadata{Name: "extra"}}
+	f(&VTCluster{Spec: VTClusterSpec{Insert: &VTInsert{ServiceSpec: extra}, Select: &VTSelect{ServiceSpec: extra}}})
+	f(&VLCluster{Spec: VLClusterSpec{VLInsert: &VLInsert{ServiceSpec: extra}, VLStorage: &VLStorage{ServiceSpec: extra}}})
+}

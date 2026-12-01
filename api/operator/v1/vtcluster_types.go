@@ -657,6 +657,9 @@ func (cr *VTCluster) Validate() error {
 	if vmv1beta1.MustSkipCRValidation(cr) {
 		return nil
 	}
+	if err := vmv1beta1.ValidateServiceNames(cr.GetAdditionalService, cr.Spec.RequestsLoadBalancer.Enabled); err != nil {
+		return err
+	}
 	if cr.Spec.Insert != nil {
 		vti := cr.Spec.Insert
 		name := cr.PrefixedName(vmv1beta1.ClusterComponentInsert)

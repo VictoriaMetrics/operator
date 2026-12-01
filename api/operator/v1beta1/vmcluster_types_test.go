@@ -193,6 +193,30 @@ func TestVMCluster_StorageNodeIDsUnderMaintenance(t *testing.T) {
 	f(&VMCluster{}, nil)
 }
 
+func TestVMCluster_ValidateAdditionalServiceDefaultName(t *testing.T) {
+	f := func(kind ClusterComponent, legacy bool) {
+		t.Helper()
+		cr := &VMCluster{ObjectMeta: metav1.ObjectMeta{Name: "example"}}
+		cr.Spec.UseLegacyNaming = legacy
+		name := cr.PrefixedName(kind)
+		svc := &AdditionalServiceSpec{EmbeddedObjectMetadata: EmbeddedObjectMetadata{Name: name}}
+		switch kind {
+		case ClusterComponentInsert:
+			cr.Spec.VMInsert = &VMInsert{ServiceSpec: svc}
+		case ClusterComponentStorage:
+			cr.Spec.VMStorage = &VMStorage{ServiceSpec: svc}
+		}
+		if err := cr.Validate(); err == nil {
+			t.Fatalf("expected validation to reject %s additional Service name %q (legacy=%t)", kind, name, legacy)
+		}
+	}
+
+	f(ClusterComponentInsert, false)
+	f(ClusterComponentStorage, false)
+	f(ClusterComponentInsert, true)
+	f(ClusterComponentStorage, true)
+}
+
 func TestVMCluster_Validate(t *testing.T) {
 	f := func(spec VMClusterSpec, wantErr bool) {
 		t.Helper()
@@ -206,6 +230,30 @@ func TestVMCluster_Validate(t *testing.T) {
 
 	// empty spec
 	f(VMClusterSpec{}, false)
+
+	// additional services sharing a name
+	extra := func(name string, asDefault bool) *AdditionalServiceSpec {
+		return &AdditionalServiceSpec{UseAsDefault: asDefault, EmbeddedObjectMetadata: EmbeddedObjectMetadata{Name: name}}
+	}
+	duplicate := func(spec VMClusterSpec, kind ClusterComponent) {
+		t.Helper()
+		cr := &VMCluster{Spec: spec}
+		assert.ErrorContains(t, cr.Validate(), string(kind)+`: serviceSpec.metadata.name="extra" is already used by another component`)
+	}
+	duplicate(VMClusterSpec{VMInsert: &VMInsert{ServiceSpec: extra("extra", false)}, VMSelect: &VMSelect{ServiceSpec: extra("extra", false)}}, ClusterComponentSelect)
+	duplicate(VMClusterSpec{VMInsert: &VMInsert{ServiceSpec: extra("extra", false)}, VMStorage: &VMStorage{ServiceSpec: extra("extra", false)}}, ClusterComponentStorage)
+	duplicate(VMClusterSpec{
+		VMInsert:             &VMInsert{ServiceSpec: extra("extra", false)},
+		RequestsLoadBalancer: VMAuthLoadBalancer{Enabled: true, Spec: VMAuthLoadBalancerSpec{AdditionalServiceSpec: extra("extra", false)}},
+	}, ClusterComponentBalancer)
+
+	// distinct, default-applied or disabled balancer services
+	f(VMClusterSpec{VMInsert: &VMInsert{ServiceSpec: extra("extra-1", false)}, VMSelect: &VMSelect{ServiceSpec: extra("extra-2", false)}}, false)
+	f(VMClusterSpec{VMInsert: &VMInsert{ServiceSpec: extra("extra", true)}, VMSelect: &VMSelect{ServiceSpec: extra("extra", false)}}, false)
+	f(VMClusterSpec{
+		VMInsert:             &VMInsert{ServiceSpec: extra("extra", false)},
+		RequestsLoadBalancer: VMAuthLoadBalancer{Spec: VMAuthLoadBalancerSpec{AdditionalServiceSpec: extra("extra", false)}},
+	}, false)
 
 	// downsampling without license
 	f(VMClusterSpec{

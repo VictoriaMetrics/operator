@@ -13,6 +13,8 @@ aliases:
 
 ## tip
 
+* BUGFIX: [vmcluster](https://docs.victoriametrics.com/operator/resources/vmcluster/), [vlcluster](https://docs.victoriametrics.com/operator/resources/vlcluster/), [vtcluster](https://docs.victoriametrics.com/operator/resources/vtcluster/): reject components that set the same `serviceSpec.metadata.name`. Previously, these components overwrote the shared additional Service on every reconcile. Existing objects that already reuse a name are rejected on their next create or update, so rename one of the services before editing them. See [#2867](https://github.com/VictoriaMetrics/operator/pulls/2867)
+
 ## [v0.76.0](https://github.com/VictoriaMetrics/operator/releases/tag/v0.76.0)
 **Release date:** 27 November 2026
 

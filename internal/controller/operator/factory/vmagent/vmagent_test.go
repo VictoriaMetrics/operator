@@ -159,7 +159,7 @@ func TestCreateOrUpdate(t *testing.T) {
 				RemoteWrite: []vmv1beta1.VMAgentRemoteWriteSpec{
 					{URL: "http://remote-write"},
 				},
-				ShardCount: ptr.To[int32](1),
+				ShardCount: ptr.To[int32](2),
 			},
 		},
 		validate: func(ctx context.Context, fclient client.Client, cr *vmv1beta1.VMAgent) {
@@ -173,6 +173,7 @@ func TestCreateOrUpdate(t *testing.T) {
 		},
 		predefinedObjects: []runtime.Object{
 			k8stools.NewReadyDeployment("vmagent-example-agent-0", "default"),
+			k8stools.NewReadyDeployment("vmagent-example-agent-1", "default"),
 		},
 	})
 

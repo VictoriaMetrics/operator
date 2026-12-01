@@ -239,7 +239,7 @@ func createOrUpdateApp(ctx context.Context, rclient client.Client, cr, prevCR *v
 		stsName        string
 		err            error
 	}
-	rtCh := make(chan *returnValue)
+	rtCh := make(chan *returnValue, shardCount)
 	owner := cr.AsOwner()
 	updateShard := func(shardNum int32) {
 		var rv returnValue

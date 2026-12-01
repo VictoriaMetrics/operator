@@ -13,6 +13,8 @@ aliases:
 
 ## tip
 
+* Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for VMAnomaly to [v1.33.2](https://docs.victoriametrics.com/anomaly-detection/changelog/#v1332).
+
 ## [v0.76.0](https://github.com/VictoriaMetrics/operator/releases/tag/v0.76.0)
 **Release date:** 27 November 2026
 

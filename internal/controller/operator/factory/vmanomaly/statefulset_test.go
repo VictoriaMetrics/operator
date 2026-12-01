@@ -270,7 +270,7 @@ schedulers:
 						},
 					},
 				},
-				ShardCount: ptr.To[int32](1),
+				ShardCount: ptr.To[int32](2),
 				License: &vmv1beta1.License{
 					Key: ptr.To("test"),
 				},

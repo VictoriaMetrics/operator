@@ -235,6 +235,8 @@ func makeStatefulSetSpec(cr *vmv1beta1.VMAlertmanager) (*appsv1.StatefulSetSpec,
 		amArgs = append(amArgs, fmt.Sprintf("--cluster.peer=%s", peer))
 	}
 
+	amArgs = addClusterLabel(amArgs, cr)
+
 	ports := []corev1.ContainerPort{
 		{
 			Name:          "mesh-tcp",
@@ -671,6 +673,26 @@ func alertmanagerAtLeast(cr *vmv1beta1.VMAlertmanager, minVersion *semver.Versio
 	}
 	release := semver.New(v.Major(), v.Minor(), v.Patch(), "", "")
 	return release.GreaterThanEqual(minVersion)
+}
+
+// clusterLabelMinVersion is the first Alertmanager release supporting the
+// --cluster.label flag.
+var clusterLabelMinVersion = semver.MustParse("v0.26.0")
+
+// addClusterLabel sets --cluster.label to <namespace>/<name>, so gossip messages
+// from other Alertmanager clusters are rejected.
+// See https://github.com/VictoriaMetrics/operator/issues/2865
+//
+// The label is skipped for <2 replicas, since there are no peers to
+// gossip with, for Alertmanager versions that don't support the flag, and when
+// spec.additionalPeers is set, since those peers may run without a label and
+// would stop gossiping with this cluster.
+// spec.extraArgs can set or override it.
+func addClusterLabel(args []string, cr *vmv1beta1.VMAlertmanager) []string {
+	if ptr.Deref(cr.Spec.ReplicaCount, 0) <= 1 || len(cr.Spec.AdditionalPeers) > 0 || !alertmanagerAtLeast(cr, clusterLabelMinVersion) {
+		return args
+	}
+	return append(args, fmt.Sprintf("--cluster.label=%s/%s", cr.Namespace, cr.Name))
 }
 
 // addFeatureFlags adds features based on alertmanager version

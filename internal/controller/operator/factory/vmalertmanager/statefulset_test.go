@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	vmv1beta1 "github.com/VictoriaMetrics/operator/api/operator/v1beta1"
 )
@@ -72,6 +73,78 @@ func Test_addFeatureFlags(t *testing.T) {
 	f(opts{
 		cr:   newCR("v0.33.0-rc.0", &vmv1beta1.VMAlertmanagerEventRecorder{StdoutOutput: true}),
 		want: []string{"--enable-feature=utf8-strict-mode,event-recorder"},
+	})
+}
+
+func Test_addClusterLabel(t *testing.T) {
+	type opts struct {
+		tag             string
+		replicaCount    *int32
+		additionalPeers []string
+		want            []string
+	}
+	f := func(o opts) {
+		t.Helper()
+		cr := &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-am", Namespace: "monitoring"},
+			Spec: vmv1beta1.VMAlertmanagerSpec{
+				CommonAppsParams: vmv1beta1.CommonAppsParams{
+					Image:        vmv1beta1.Image{Tag: o.tag},
+					ReplicaCount: o.replicaCount,
+				},
+				AdditionalPeers: o.additionalPeers,
+			},
+		}
+		assert.Equal(t, o.want, addClusterLabel(nil, cr))
+	}
+
+	// multiple replicas, supported version: label is set
+	f(opts{
+		tag:          "v0.34.2",
+		replicaCount: ptr.To[int32](2),
+		want:         []string{"--cluster.label=monitoring/test-am"},
+	})
+
+	// first supported version
+	f(opts{
+		tag:          "v0.26.0",
+		replicaCount: ptr.To[int32](2),
+		want:         []string{"--cluster.label=monitoring/test-am"},
+	})
+
+	// unparseable tag is treated as the newest version
+	f(opts{
+		tag:          "latest",
+		replicaCount: ptr.To[int32](3),
+		want:         []string{"--cluster.label=monitoring/test-am"},
+	})
+
+	// version without --cluster.label support: flag would prevent alertmanager from starting
+	f(opts{
+		tag:          "v0.25.0",
+		replicaCount: ptr.To[int32](2),
+	})
+
+	// single replica: gossip is disabled
+	f(opts{
+		tag:          "v0.34.2",
+		replicaCount: ptr.To[int32](1),
+	})
+
+	// zero or unset replicas: no pods to gossip
+	f(opts{
+		tag:          "v0.34.2",
+		replicaCount: ptr.To[int32](0),
+	})
+	f(opts{
+		tag: "v0.34.2",
+	})
+
+	// additional peers may run without a label
+	f(opts{
+		tag:             "v0.34.2",
+		replicaCount:    ptr.To[int32](2),
+		additionalPeers: []string{"alertmanager-0.other:9094"},
 	})
 }
 

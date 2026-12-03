@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
@@ -198,4 +199,26 @@ func Test_alertmanagerAtLeast(t *testing.T) {
 	assert.True(t, alertmanagerAtLeast(newCR("v0.34.0@sha256:abc"), stdoutOutputMinVersion), "digest must be ignored")
 	assert.False(t, alertmanagerAtLeast(newCR("v0.33.1"), stdoutOutputMinVersion))
 	assert.True(t, alertmanagerAtLeast(newCR("latest"), stdoutOutputMinVersion), "unparseable tag must be treated as the newest version")
+}
+
+func Test_buildServiceHeadless(t *testing.T) {
+	f := func(useDNSPeerDiscovery bool, expectedClusterIP string) {
+		t.Helper()
+		cr := &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "monitoring"},
+			Spec: vmv1beta1.VMAlertmanagerSpec{
+				ClusterPeerDiscovery: &vmv1beta1.ClusterPeerDiscovery{Enabled: useDNSPeerDiscovery},
+				ServiceSpec: &vmv1beta1.AdditionalServiceSpec{
+					UseAsDefault: true,
+					Spec:         corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP},
+				},
+			},
+		}
+		svc, err := buildService(cr)
+		assert.NoError(t, err)
+		assert.Equal(t, expectedClusterIP, svc.Spec.ClusterIP)
+	}
+
+	f(false, "")
+	f(true, corev1.ClusterIPNone)
 }

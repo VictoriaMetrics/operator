@@ -92,8 +92,13 @@ func buildService(cr *vmv1beta1.VMAlertmanager) (*corev1.Service, error) {
 		return nil, fmt.Errorf("cannot reconcile additional service for vmalertmanager: failed to parse port: %w", err)
 	}
 	// alertmanager replicas address each other by per-pod DNS records,
-	// so the default Service is allowed to be replaced by a non-headless one.
+	// so the default Service is allowed to be replaced by a non-headless one,
+	// unless peers are discovered by resolving the Service name.
 	// see https://github.com/VictoriaMetrics/operator/issues/2487#issuecomment-5807946714
+	var opts []build.ServiceOption
+	if !cr.Spec.ClusterPeerDiscovery.IsEnabled() {
+		opts = append(opts, build.AllowNonHeadlessDefault())
+	}
 	return build.Service(cr, cr.Spec.PortName, func(svc *corev1.Service) {
 		svc.Spec.ClusterIP = "None"
 		svc.Spec.Ports[0].Port = int32(port)
@@ -112,7 +117,7 @@ func buildService(cr *vmv1beta1.VMAlertmanager) (*corev1.Service, error) {
 				Protocol:   corev1.ProtocolUDP,
 			},
 		)
-	}, build.AllowNonHeadlessDefault()), nil
+	}, opts...), nil
 }
 
 func buildScrape(cr *vmv1beta1.VMAlertmanager, svc *corev1.Service) *vmv1beta1.VMServiceScrape {
@@ -227,8 +232,24 @@ func makeStatefulSetSpec(cr *vmv1beta1.VMAlertmanager) (*appsv1.StatefulSetSpec,
 		clusterPeerDomain = fmt.Sprintf("%s.svc.%s.", clusterPeerDomain, cr.Spec.ClusterDomainName)
 	}
 
-	for i := int32(0); i < ptr.Deref(cr.Spec.ReplicaCount, 0); i++ {
-		amArgs = append(amArgs, fmt.Sprintf("--cluster.peer=%s-%d.%s:9094", cr.PrefixedName(), i, clusterPeerDomain))
+	if cr.Spec.ClusterPeerDiscovery.IsEnabled() {
+		amArgs = append(amArgs, fmt.Sprintf("--cluster.peer=%s:9094", clusterPeerDomain))
+	} else {
+		for i := int32(0); i < ptr.Deref(cr.Spec.ReplicaCount, 0); i++ {
+			amArgs = append(amArgs, fmt.Sprintf("--cluster.peer=%s-%d.%s:9094", cr.PrefixedName(), i, clusterPeerDomain))
+		}
+	}
+
+	if d := cr.Spec.ClusterPeerDiscovery; d != nil {
+		if d.ResolveTimeout != "" && alertmanagerAtLeast(cr, peersResolveTimeoutMinVersion) {
+			amArgs = append(amArgs, "--cluster.peers-resolve-timeout="+d.ResolveTimeout)
+		}
+		if d.ReconnectInterval != "" {
+			amArgs = append(amArgs, "--cluster.reconnect-interval="+d.ReconnectInterval)
+		}
+		if d.ReconnectTimeout != "" {
+			amArgs = append(amArgs, "--cluster.reconnect-timeout="+d.ReconnectTimeout)
+		}
 	}
 
 	for _, peer := range cr.Spec.AdditionalPeers {
@@ -662,6 +683,10 @@ var stdoutOutputMinVersion = semver.MustParse("v0.34.0")
 // event-recorder's webhook batch settings, added later than the base
 // event-recorder feature, see https://github.com/prometheus/alertmanager/blob/v0.34.0/eventrecorder/webhook.go
 var batchWebhookMinVersion = semver.MustParse("v0.34.0")
+
+// peersResolveTimeoutMinVersion is the first Alertmanager release supporting the
+// --cluster.peers-resolve-timeout flag.
+var peersResolveTimeoutMinVersion = semver.MustParse("v0.30.0")
 
 // alertmanagerAtLeast reports whether cr's image version is at least minVersion.
 // Tags that cannot be parsed as a version, such as `latest`, are treated as newer than any release.

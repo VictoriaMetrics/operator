@@ -45,6 +45,33 @@ type VMAlertmanager struct {
 	Status VMAlertmanagerStatus `json:"status,omitempty"`
 }
 
+// ClusterPeerDiscovery configures how VMAlertmanager replicas find each other
+type ClusterPeerDiscovery struct {
+	// Enabled makes replicas discover each other by resolving the headless service name
+	// instead of listing every pod address in --cluster.peer args.
+	// Alertmanager re-resolves peers every 15 seconds, so changing replicaCount doesn't restart existing pods.
+	// The default Service is kept headless when it's enabled.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+	// ResolveTimeout is the timeout for resolving peers addresses, passed as --cluster.peers-resolve-timeout.
+	// Defaults to 15s when not set. It's ignored for alertmanager versions older than v0.30.0.
+	// +optional
+	ResolveTimeout string `json:"resolveTimeout,omitempty"`
+	// ReconnectInterval is the interval between attempts to reconnect to lost peers, passed as --cluster.reconnect-interval.
+	// Defaults to 10s when not set.
+	// +optional
+	ReconnectInterval string `json:"reconnectInterval,omitempty"`
+	// ReconnectTimeout is the time to attempt to reconnect to a lost peer before dropping it, passed as --cluster.reconnect-timeout.
+	// Defaults to 6h when not set.
+	// +optional
+	ReconnectTimeout string `json:"reconnectTimeout,omitempty"`
+}
+
+// IsEnabled returns true if peers are discovered by resolving the headless service name
+func (d *ClusterPeerDiscovery) IsEnabled() bool {
+	return d != nil && d.Enabled
+}
+
 // VMAlertmanagerSpec is a specification of the desired behavior of the VMAlertmanager cluster. More info:
 // https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#spec-and-status
 // +k8s:openapi-gen=true
@@ -121,6 +148,10 @@ type VMAlertmanagerSpec struct {
 	// UI, not the gossip communication.
 	// +optional
 	ListenLocal bool `json:"listenLocal,omitempty"`
+	// ClusterPeerDiscovery configures how replicas find each other
+	// +optional
+	// +notes={available_from: "v0.77.0"}
+	ClusterPeerDiscovery *ClusterPeerDiscovery `json:"clusterPeerDiscovery,omitempty"`
 	// AdditionalPeers allows injecting a set of additional Alertmanagers to peer with to form a highly available cluster.
 	AdditionalPeers []string `json:"additionalPeers,omitempty"`
 	// ClusterAdvertiseAddress is the explicit address to advertise in cluster.
@@ -536,6 +567,20 @@ func (cr *VMAlertmanager) Validate() error {
 	if len(cr.Spec.ConfigRawYaml) > 0 {
 		if err := ValidateAlertmanagerConfigSpec([]byte(cr.Spec.ConfigRawYaml)); err != nil {
 			return fmt.Errorf("bad config syntax at spec.configRawYaml: %w", err)
+		}
+	}
+	if d := cr.Spec.ClusterPeerDiscovery; d != nil {
+		for name, v := range map[string]string{
+			"resolveTimeout":    d.ResolveTimeout,
+			"reconnectInterval": d.ReconnectInterval,
+			"reconnectTimeout":  d.ReconnectTimeout,
+		} {
+			if v == "" {
+				continue
+			}
+			if _, err := time.ParseDuration(v); err != nil {
+				return fmt.Errorf("spec.clusterPeerDiscovery.%s: %w", name, err)
+			}
 		}
 	}
 	if cr.Spec.ConfigSecret == cr.ConfigSecretName() {

@@ -31715,6 +31715,33 @@ spec:
                   aka .cluster.local
                   used to build pod peer addresses for in-cluster communication
                 type: string
+              clusterPeerDiscovery:
+                description: ClusterPeerDiscovery configures how replicas find each
+                  other
+                properties:
+                  enabled:
+                    description: |-
+                      Enabled makes replicas discover each other by resolving the headless service name
+                      instead of listing every pod address in --cluster.peer args.
+                      Alertmanager re-resolves peers every 15 seconds, so changing replicaCount doesn't restart existing pods.
+                      The default Service is kept headless when it's enabled.
+                    type: boolean
+                  reconnectInterval:
+                    description: |-
+                      ReconnectInterval is the interval between attempts to reconnect to lost peers, passed as --cluster.reconnect-interval.
+                      Defaults to 10s when not set.
+                    type: string
+                  reconnectTimeout:
+                    description: |-
+                      ReconnectTimeout is the time to attempt to reconnect to a lost peer before dropping it, passed as --cluster.reconnect-timeout.
+                      Defaults to 6h when not set.
+                    type: string
+                  resolveTimeout:
+                    description: |-
+                      ResolveTimeout is the timeout for resolving peers addresses, passed as --cluster.peers-resolve-timeout.
+                      Defaults to 15s when not set. It's ignored for alertmanager versions older than v0.30.0.
+                    type: string
+                type: object
               componentVersion:
                 description: |-
                   ComponentVersion defines default images tag for all components.

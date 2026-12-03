@@ -15929,6 +15929,17 @@ spec:
                 type: string
               clusterDomainName:
                 type: string
+              clusterPeerDiscovery:
+                properties:
+                  enabled:
+                    type: boolean
+                  reconnectInterval:
+                    type: string
+                  reconnectTimeout:
+                    type: string
+                  resolveTimeout:
+                    type: string
+                type: object
               componentVersion:
                 type: string
               configMaps:

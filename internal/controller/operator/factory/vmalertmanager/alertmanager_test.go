@@ -264,6 +264,162 @@ func TestCreateOrUpdateAlertManager(t *testing.T) {
 		},
 	})
 
+	// alertmanager in cluster mode with dns peer discovery
+	f(opts{
+		cr: &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-am",
+				Namespace: "monitoring",
+			},
+			Spec: vmv1beta1.VMAlertmanagerSpec{
+				ClusterPeerDiscovery: &vmv1beta1.ClusterPeerDiscovery{Enabled: true},
+				CommonAppsParams: vmv1beta1.CommonAppsParams{
+					ReplicaCount: ptr.To(int32(3)),
+				},
+			},
+		},
+		validate: func(ctx context.Context, rclient client.Client, cr *vmv1beta1.VMAlertmanager) {
+			var set appsv1.StatefulSet
+			assert.NoError(t, rclient.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: cr.PrefixedName()}, &set))
+			vmaContainer := set.Spec.Template.Spec.Containers[0]
+
+			var clusterPeers []string
+			for _, arg := range vmaContainer.Args {
+				if strings.HasPrefix(arg, "--cluster.peer=") {
+					clusterPeers = append(clusterPeers, arg)
+				}
+			}
+			assert.Equal(t, []string{
+				"--cluster.peer=vmalertmanager-test-am.monitoring:9094",
+			}, clusterPeers, "unexpected cluster peer arguments found")
+		},
+	})
+
+	// alertmanager in cluster mode with dns peer discovery and clusterDomainName
+	f(opts{
+		cr: &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-am",
+				Namespace: "monitoring",
+			},
+			Spec: vmv1beta1.VMAlertmanagerSpec{
+				ClusterPeerDiscovery: &vmv1beta1.ClusterPeerDiscovery{Enabled: true},
+				ClusterDomainName:    "example.com",
+				CommonAppsParams: vmv1beta1.CommonAppsParams{
+					ReplicaCount: ptr.To(int32(3)),
+				},
+			},
+		},
+		validate: func(ctx context.Context, rclient client.Client, cr *vmv1beta1.VMAlertmanager) {
+			var set appsv1.StatefulSet
+			assert.NoError(t, rclient.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: cr.PrefixedName()}, &set))
+			vmaContainer := set.Spec.Template.Spec.Containers[0]
+
+			var clusterPeers []string
+			for _, arg := range vmaContainer.Args {
+				if strings.HasPrefix(arg, "--cluster.peer=") {
+					clusterPeers = append(clusterPeers, arg)
+				}
+			}
+			assert.Equal(t, []string{
+				"--cluster.peer=vmalertmanager-test-am.monitoring.svc.example.com.:9094",
+			}, clusterPeers, "unexpected cluster peer arguments found")
+		},
+	})
+
+	// alertmanager with cluster peer discovery tuning
+	f(opts{
+		cr: &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-am",
+				Namespace: "monitoring",
+			},
+			Spec: vmv1beta1.VMAlertmanagerSpec{
+				ClusterPeerDiscovery: &vmv1beta1.ClusterPeerDiscovery{
+					Enabled:           true,
+					ResolveTimeout:    "20s",
+					ReconnectInterval: "5s",
+					ReconnectTimeout:  "1h",
+				},
+				CommonAppsParams: vmv1beta1.CommonAppsParams{
+					ReplicaCount: ptr.To(int32(2)),
+				},
+			},
+		},
+		validate: func(ctx context.Context, rclient client.Client, cr *vmv1beta1.VMAlertmanager) {
+			var set appsv1.StatefulSet
+			assert.NoError(t, rclient.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: cr.PrefixedName()}, &set))
+			args := set.Spec.Template.Spec.Containers[0].Args
+			for _, arg := range []string{"--cluster.peers-resolve-timeout=20s", "--cluster.reconnect-interval=5s", "--cluster.reconnect-timeout=1h"} {
+				assert.Contains(t, args, arg)
+			}
+		},
+	})
+
+	// alertmanager with cluster peer discovery tuning for old version
+	f(opts{
+		cr: &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-am",
+				Namespace: "monitoring",
+			},
+			Spec: vmv1beta1.VMAlertmanagerSpec{
+				CommonAppsParams: vmv1beta1.CommonAppsParams{
+					Image:        vmv1beta1.Image{Tag: "v0.29.0"},
+					ReplicaCount: ptr.To(int32(2)),
+				},
+				ClusterPeerDiscovery: &vmv1beta1.ClusterPeerDiscovery{
+					Enabled:           true,
+					ResolveTimeout:    "20s",
+					ReconnectInterval: "5s",
+					ReconnectTimeout:  "1h",
+				},
+			},
+		},
+		validate: func(ctx context.Context, rclient client.Client, cr *vmv1beta1.VMAlertmanager) {
+			var set appsv1.StatefulSet
+			assert.NoError(t, rclient.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: cr.PrefixedName()}, &set))
+			args := set.Spec.Template.Spec.Containers[0].Args
+			for _, arg := range []string{"--cluster.reconnect-interval=5s", "--cluster.reconnect-timeout=1h"} {
+				assert.Contains(t, args, arg)
+			}
+			assert.NotContains(t, args, "--cluster.peers-resolve-timeout=20s")
+		},
+	})
+
+	// alertmanager in cluster mode with dns peer discovery and additional peers
+	f(opts{
+		cr: &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-am",
+				Namespace: "monitoring",
+			},
+			Spec: vmv1beta1.VMAlertmanagerSpec{
+				ClusterPeerDiscovery: &vmv1beta1.ClusterPeerDiscovery{Enabled: true},
+				AdditionalPeers:      []string{"external-am.other:9094"},
+				CommonAppsParams: vmv1beta1.CommonAppsParams{
+					ReplicaCount: ptr.To(int32(3)),
+				},
+			},
+		},
+		validate: func(ctx context.Context, rclient client.Client, cr *vmv1beta1.VMAlertmanager) {
+			var set appsv1.StatefulSet
+			assert.NoError(t, rclient.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: cr.PrefixedName()}, &set))
+			vmaContainer := set.Spec.Template.Spec.Containers[0]
+
+			var clusterPeers []string
+			for _, arg := range vmaContainer.Args {
+				if strings.HasPrefix(arg, "--cluster.peer=") {
+					clusterPeers = append(clusterPeers, arg)
+				}
+			}
+			assert.ElementsMatch(t, []string{
+				"--cluster.peer=vmalertmanager-test-am.monitoring:9094",
+				"--cluster.peer=external-am.other:9094",
+			}, clusterPeers, "unexpected cluster peer arguments found")
+		},
+	})
+
 	// managed metadata
 	f(opts{
 		cr: &vmv1beta1.VMAlertmanager{

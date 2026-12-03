@@ -673,6 +673,18 @@ func alertmanagerAtLeast(cr *vmv1beta1.VMAlertmanager, minVersion *semver.Versio
 	return release.GreaterThanEqual(minVersion)
 }
 
+// postUpdatesToThreadMinVersion is the first Alertmanager release supporting
+// slack_configs post_updates_to_thread, see https://github.com/prometheus/alertmanager/pull/5540
+var postUpdatesToThreadMinVersion = semver.MustParse("v0.35.0")
+
+// postUpdatesToThreadSupported reports whether alertmanager at cr.Spec.Image.Tag accepts slack_configs post_updates_to_thread.
+// The version check follows alertmanagerAtLeast; VM_VMALERTMANAGER_SLACK_POST_UPDATES_TO_THREAD_SUPPORT
+// declares support for older tags, such as custom builds carrying the feature.
+func postUpdatesToThreadSupported(cr *vmv1beta1.VMAlertmanager) bool {
+	return config.MustGetBaseConfig().VMAlertmanagerSlackPostUpdatesToThreadSupport ||
+		alertmanagerAtLeast(cr, postUpdatesToThreadMinVersion)
+}
+
 // addFeatureFlags adds features based on alertmanager version
 //
 // https://github.com/prometheus/alertmanager/blob/main/featurecontrol/featurecontrol.go#L23

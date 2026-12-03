@@ -1,6 +1,7 @@
 package vmalertmanager
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -81,6 +82,7 @@ func Test_addClusterLabel(t *testing.T) {
 		tag             string
 		replicaCount    *int32
 		additionalPeers []string
+		extraArgs       map[string]string
 		want            []string
 	}
 	f := func(o opts) {
@@ -91,11 +93,25 @@ func Test_addClusterLabel(t *testing.T) {
 				CommonAppsParams: vmv1beta1.CommonAppsParams{
 					Image:        vmv1beta1.Image{Tag: o.tag},
 					ReplicaCount: o.replicaCount,
+					ExtraArgs:    o.extraArgs,
 				},
 				AdditionalPeers: o.additionalPeers,
 			},
 		}
-		assert.Equal(t, o.want, addClusterLabel(nil, cr))
+		spec, err := makeStatefulSetSpec(cr)
+		assert.NoError(t, err)
+		var got []string
+		for _, c := range spec.Template.Spec.Containers {
+			if c.Name != "alertmanager" {
+				continue
+			}
+			for _, arg := range c.Args {
+				if strings.HasPrefix(arg, "--cluster.label=") {
+					got = append(got, arg)
+				}
+			}
+		}
+		assert.Equal(t, o.want, got)
 	}
 
 	// multiple replicas, supported version: label is set
@@ -145,6 +161,22 @@ func Test_addClusterLabel(t *testing.T) {
 		tag:             "v0.34.2",
 		replicaCount:    ptr.To[int32](2),
 		additionalPeers: []string{"alertmanager-0.other:9094"},
+	})
+
+	// extraArgs overrides generated label
+	f(opts{
+		tag:          "v0.34.2",
+		replicaCount: ptr.To[int32](2),
+		extraArgs:    map[string]string{"cluster.label": "shared-cluster"},
+		want:         []string{"--cluster.label=shared-cluster"},
+	})
+
+	// extraArgs with empty value disables label check
+	f(opts{
+		tag:          "v0.34.2",
+		replicaCount: ptr.To[int32](2),
+		extraArgs:    map[string]string{"cluster.label": ""},
+		want:         []string{"--cluster.label="},
 	})
 }
 

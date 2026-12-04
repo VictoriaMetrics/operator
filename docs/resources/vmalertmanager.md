@@ -236,6 +236,24 @@ It is an AP (available and partition tolerant) system. Being an AP system means 
 
 The Victoria Metrics Operator ensures that Alertmanager clusters are properly configured to run highly available on Kubernetes.
 
+When `spec.replicaCount` is greater than 1, the operator sets `--cluster.label=<namespace>/<name>`, so replicas reject gossip
+messages from other Alertmanager clusters, e.g. when a pod IP is reused by a pod of another `VMAlertmanager`.
+The label requires Alertmanager v0.26.0 or newer. To remove it, set `spec.extraArgs: {cluster.label: ""}`. It isn't set when `spec.additionalPeers` is used, since those peers
+may run without a label. In this case, set the same label on all peers with `spec.extraArgs`:
+
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlertmanager
+metadata:
+  name: example
+spec:
+  replicaCount: 2
+  additionalPeers:
+    - alertmanager-0.other-cluster.example.com:9094
+  extraArgs:
+    cluster.label: example-alertmanager
+```
+
 ## Customizing service type or port
 
 By default `VMAlertmanager`'s `Service` is headless (`clusterIP: None`), which is required for gossip-based

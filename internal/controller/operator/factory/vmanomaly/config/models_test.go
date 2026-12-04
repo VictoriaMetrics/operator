@@ -244,3 +244,72 @@ func TestProphetHolidayOutputRoundTrip(t *testing.T) {
 		assert.Equal(t, before, after)
 	}
 }
+
+func TestCheckRemovedModels(t *testing.T) {
+	f := func(imageTag, models string, wantUsages ...string) {
+		t.Helper()
+		var parsed map[string]*model
+		require.NoError(t, yaml.Unmarshal([]byte(models), &parsed))
+		err := checkRemovedModels(parsed, imageTag)
+		if len(wantUsages) == 0 {
+			assert.NoError(t, err)
+			return
+		}
+		require.Error(t, err)
+		for _, usage := range wantUsages {
+			assert.Contains(t, err.Error(), usage)
+		}
+	}
+	holtWinters := `
+hw:
+  class: holtwinters
+  seasonality: 1d
+`
+	// older images still run removed models
+	f("v1.33.2", holtWinters)
+	f("v1.33.2-dhi", holtWinters)
+	f("v1.33.99-enterprise", holtWinters)
+
+	// v1.34.0 and newer, including suffixed and digest-pinned tags
+	f("v1.34.0", holtWinters, "models.hw.class", "removed in v1.34.0")
+	f("v1.34.0-dhi", holtWinters, "models.hw.class")
+	f("v1.34.0-rc1", holtWinters, "models.hw.class")
+	f("1.34.1", holtWinters, "models.hw.class")
+	f("v1.35.0-enterprise", holtWinters, "models.hw.class")
+	f("v2.0.0", holtWinters, "models.hw.class")
+	f("v1.34.0@sha256:0123456789abcdef", holtWinters, "models.hw.class")
+
+	// every accepted spelling resolves to a removed struct
+	f("v1.34.0", `
+a: {class: model.holtwinters.HoltWinters}
+b: {class: isolation_forest}
+c: {class: isolation_forest_univariate}
+d: {class: model.isolation_forest.IsolationForestModel}
+e: {class: isolation_forest_multivariate}
+f: {class: model.isolation_forest.IsolationForestMultivariateModel}
+`, "models.a.class, models.b.class, models.c.class, models.d.class, models.e.class, models.f.class")
+
+	// AutoTuned models are checked by their tuned class
+	f("v1.34.0-dhi", `
+tuned:
+  class: auto
+  tuned_class_name: isolation_forest_multivariate
+  optimization_params:
+    anomaly_percentage: 0.01
+`, "models.tuned.tuned_class_name")
+	f("v1.34.0", `
+tuned:
+  class: auto
+  tuned_class_name: temporal_envelope
+  optimization_params:
+    anomaly_percentage: 0.01
+`)
+
+	// supported models and unparsable tags are left alone
+	f("v1.34.0", `
+mad: {class: mad_online}
+envelope: {class: temporal_envelope_multivariate}
+`)
+	f("latest", holtWinters)
+	f("", holtWinters)
+}

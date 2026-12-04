@@ -3,8 +3,11 @@ package config
 import (
 	"fmt"
 	"math"
+	"sort"
+	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"gopkg.in/yaml.v2"
 )
 
@@ -279,6 +282,59 @@ func (p *autoTunedOptimizationParams) validate() error {
 	return nil
 }
 
+// removedModelsVersion is the first vmanomaly release without the Holt-Winters and Isolation Forest models.
+// see https://docs.victoriametrics.com/anomaly-detection/components/models/#deprecations
+var removedModelsVersion = semver.MustParse("v1.34.0")
+
+// removedModel marks model structs that are kept only for vmanomaly images older than removedModelsVersion.
+type removedModel interface {
+	removedModel()
+}
+
+func isRemovedModel(m anomalyModel) bool {
+	_, ok := m.(removedModel)
+	return ok
+}
+
+// checkRemovedModels rejects models that the vmanomaly image no longer supports, so reconciliation stops
+// before the rollout instead of leaving pods crash-looping on a config they cannot load.
+// Tags that cannot be parsed as a version, such as `latest`, are left to vmanomaly itself.
+func checkRemovedModels(models map[string]*model, imageTag string) error {
+	tag, _, _ := strings.Cut(imageTag, "@")
+	v, err := semver.NewVersion(tag)
+	if err != nil {
+		return nil
+	}
+	// compare the release only: suffixes such as -dhi or -enterprise parse as pre-releases,
+	// which order before the release and would otherwise skip the check
+	if semver.New(v.Major(), v.Minor(), v.Patch(), "", "").LessThan(removedModelsVersion) {
+		return nil
+	}
+	var used []string
+	for name, m := range models {
+		if m == nil || m.anomalyModel == nil {
+			continue
+		}
+		if isRemovedModel(m.anomalyModel) {
+			used = append(used, fmt.Sprintf("models.%s.class", name))
+		}
+		if at, ok := m.anomalyModel.(*autoTunedModel); ok {
+			var target model
+			if target.init(at.TunedClassName) == nil && isRemovedModel(target.anomalyModel) {
+				used = append(used, fmt.Sprintf("models.%s.tuned_class_name", name))
+			}
+		}
+	}
+	if len(used) == 0 {
+		return nil
+	}
+	sort.Strings(used)
+	return fmt.Errorf("vmanomaly %s does not support the Holt-Winters and Isolation Forest models used in %s, removed in %s; "+
+		"migrate them (see https://docs.victoriametrics.com/anomaly-detection/guides/model-selection/) or use an image older than %s",
+		tag, strings.Join(used, ", "), removedModelsVersion.Original(), removedModelsVersion.Original())
+}
+
+// holtWintersModel is removed in vmanomaly v1.34.0 and kept for older images.
 type holtWintersModel struct {
 	commonModelParams `yaml:",inline"`
 	Frequency         *duration     `yaml:"frequency,omitempty"`
@@ -291,6 +347,9 @@ func (m *holtWintersModel) validate() error {
 	return nil
 }
 
+func (*holtWintersModel) removedModel() {}
+
+// isolationForestModel is removed in vmanomaly v1.34.0 and kept for older images.
 type isolationForestModel struct {
 	commonModelParams `yaml:",inline"`
 	// Contamination is a float (e.g. 0.01) or the string "auto"; vmanomaly accepts both.
@@ -303,6 +362,9 @@ func (m *isolationForestModel) validate() error {
 	return nil
 }
 
+func (*isolationForestModel) removedModel() {}
+
+// isolationForestMultivariateModel is removed in vmanomaly v1.34.0 and kept for older images.
 type isolationForestMultivariateModel struct {
 	commonModelParams `yaml:",inline"`
 	// Contamination is a float (e.g. 0.01) or the string "auto"; vmanomaly accepts both.
@@ -315,6 +377,8 @@ type isolationForestMultivariateModel struct {
 func (m *isolationForestMultivariateModel) validate() error {
 	return nil
 }
+
+func (*isolationForestMultivariateModel) removedModel() {}
 
 type onlineMadModel struct {
 	commonModelParams `yaml:",inline"`

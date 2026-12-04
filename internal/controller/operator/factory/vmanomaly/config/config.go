@@ -82,6 +82,9 @@ func (pos *ParsedObjects) Load(cr *vmv1.VMAnomaly, ac *build.AssetsCache) ([]byt
 	if err = c.build(cr, pos, ac); err != nil {
 		return nil, fmt.Errorf("failed to update secret values with values from anomaly instance, name=%q: %w", cr.Name, err)
 	}
+	if err = checkRemovedModels(c.Models, cr.Spec.Image.Tag); err != nil {
+		return nil, fmt.Errorf("failed to validate anomaly configuration, name=%q: %w", cr.Name, err)
+	}
 	if err = c.validate(); err != nil {
 		return nil, fmt.Errorf("failed to validate anomaly configuration, name=%q: %w", cr.Name, err)
 	}

@@ -624,8 +624,16 @@ func buildRemoteWriteArgs(cr *vmv1.VLAgent) ([]string, error) {
 					tlsCAs.Add(formatSecretSelectorKeyPath(rw.TLSConfig.CASecret), i)
 				}
 
-				tlsCerts.Add(formatSecretSelectorKeyPath(rw.TLSConfig.CertSecret), i)
-				tlsKeys.Add(formatSecretSelectorKeyPath(rw.TLSConfig.KeySecret), i)
+				if len(rw.TLSConfig.CertFile) > 0 {
+					tlsCerts.Add(rw.TLSConfig.CertFile, i)
+				} else {
+					tlsCerts.Add(formatSecretSelectorKeyPath(rw.TLSConfig.CertSecret), i)
+				}
+				if len(rw.TLSConfig.KeyFile) > 0 {
+					tlsKeys.Add(rw.TLSConfig.KeyFile, i)
+				} else {
+					tlsKeys.Add(formatSecretSelectorKeyPath(rw.TLSConfig.KeySecret), i)
+				}
 				if rw.TLSConfig.InsecureSkipVerify {
 					tlsInsecure.Add("true", i)
 				}

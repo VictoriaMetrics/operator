@@ -536,6 +536,34 @@ func TestBuildRemoteWriteArgs(t *testing.T) {
 	},
 	)
 
+	// test with tls cert and key files
+	f(&vmv1.VLAgent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "tls-files",
+			Namespace: "default",
+		},
+		Spec: vmv1.VLAgentSpec{
+			RemoteWrite: []vmv1.VLAgentRemoteWriteSpec{
+				{
+					URL: "localhost:9429",
+					TLSConfig: &vmv1.TLSConfig{
+						CAFile:   "/etc/tls/ca.crt",
+						CertFile: "/etc/tls/tls.crt",
+						KeyFile:  "/etc/tls/tls.key",
+					},
+				},
+				{
+					URL: "localhost:9430",
+				},
+			},
+		},
+	}, []string{
+		`-remoteWrite.tlsCAFile=/etc/tls/ca.crt,`,
+		`-remoteWrite.tlsCertFile=/etc/tls/tls.crt,`,
+		`-remoteWrite.tlsKeyFile=/etc/tls/tls.key,`,
+		`-remoteWrite.url=localhost:9429,localhost:9430`,
+	})
+
 	// test insecure with key only
 	f(&vmv1.VLAgent{
 		ObjectMeta: metav1.ObjectMeta{

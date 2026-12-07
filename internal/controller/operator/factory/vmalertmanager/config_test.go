@@ -2922,8 +2922,14 @@ func Test_validateReceiverVersion(t *testing.T) {
 	// field set, supported version
 	f(opts{tag: "v0.35.0", postUpdatesToThread: ptr.To(true)})
 
-	// field set, non-semver custom tag is treated as newer than any release
-	f(opts{tag: "main-2026-11-03", postUpdatesToThread: ptr.To(true)})
+	// field set, non-semver custom tag
+	f(opts{tag: "main-2026-11-03", postUpdatesToThread: ptr.To(true), wantErr: true})
+
+	// field set, non-semver custom tag with declared support
+	f(opts{tag: "main-2026-11-03", postUpdatesToThread: ptr.To(true), declareSupport: true})
+
+	// field set, digest-only tag
+	f(opts{tag: "sha256:abc", postUpdatesToThread: ptr.To(true), wantErr: true})
 
 	// field set, supported version pinned by digest
 	f(opts{tag: "v0.35.0@sha256:abc", postUpdatesToThread: ptr.To(true)})

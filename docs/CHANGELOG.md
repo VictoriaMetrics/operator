@@ -16,6 +16,7 @@ aliases:
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for VMAnomaly to [v1.33.2](https://docs.victoriametrics.com/anomaly-detection/changelog/#v1332).
 
 * BUGFIX: [vmalertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/): set `--cluster.label=<namespace>/<name>` for Alertmanager v0.26.0 and newer when `spec.replicaCount` is greater than 1 and `spec.additionalPeers` is empty. Previously, separate `VMAlertmanager` clusters could merge and share silences and the notification log if a pod IP of one cluster was reused by a pod of another. The label can be overridden with `spec.extraArgs: {cluster.label: <label>}` or removed with `spec.extraArgs: {cluster.label: ""}`. See [these docs](https://docs.victoriametrics.com/operator/resources/vmalertmanager/#high-availability) and [#2865](https://github.com/VictoriaMetrics/operator/issues/2865).
+* BUGFIX: [vlagent](https://docs.victoriametrics.com/operator/resources/vlagent/): pass `spec.remoteWrite[].tlsConfig.certFile` and `spec.remoteWrite[].tlsConfig.keyFile` to vlagent as `-remoteWrite.tlsCertFile` and `-remoteWrite.tlsKeyFile`. Previously, these fields were ignored, and vlagent did not send a client certificate to remote write targets. See [#2873](https://github.com/VictoriaMetrics/operator/pull/2873).
 
 ## [v0.76.0](https://github.com/VictoriaMetrics/operator/releases/tag/v0.76.0)
 **Release date:** 27 November 2026

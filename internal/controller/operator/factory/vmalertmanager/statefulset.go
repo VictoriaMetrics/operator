@@ -695,6 +695,26 @@ func addClusterLabel(args []string, cr *vmv1beta1.VMAlertmanager) []string {
 	return append(args, fmt.Sprintf("--cluster.label=%s/%s", cr.Namespace, cr.Name))
 }
 
+// postUpdatesToThreadMinVersion is the first Alertmanager release supporting
+// slack_configs post_updates_to_thread, see https://github.com/prometheus/alertmanager/pull/5540
+var postUpdatesToThreadMinVersion = semver.MustParse("v0.35.0")
+
+// postUpdatesToThreadSupported reports whether alertmanager at cr.Spec.Image.Tag accepts slack_configs post_updates_to_thread.
+// The tag is compared with alertmanagerAtLeast, so a digest suffix and a pre-release are ignored.
+// Unlike alertmanagerAtLeast, a tag that is not a version (digest-only `sha256:...`, custom names) is treated as unsupported,
+// since older alertmanager rejects the whole configuration on the unknown field.
+// VM_VMALERTMANAGER_SLACK_POST_UPDATES_TO_THREAD_SUPPORT declares support for any tag.
+func postUpdatesToThreadSupported(cr *vmv1beta1.VMAlertmanager) bool {
+	if config.MustGetBaseConfig().VMAlertmanagerSlackPostUpdatesToThreadSupport {
+		return true
+	}
+	tag, _, _ := strings.Cut(cr.Spec.Image.Tag, "@")
+	if _, err := semver.NewVersion(tag); err != nil {
+		return false
+	}
+	return alertmanagerAtLeast(cr, postUpdatesToThreadMinVersion)
+}
+
 // addFeatureFlags adds features based on alertmanager version
 //
 // https://github.com/prometheus/alertmanager/blob/main/featurecontrol/featurecontrol.go#L23

@@ -13,7 +13,7 @@ aliases:
 
 ## tip
 
-* Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default versions for VM apps to [v1.158.0](https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.158.0) version
+* Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default versions for VM apps to [v1.158.0](https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.158.0).
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for VMAnomaly to [v1.33.2](https://docs.victoriametrics.com/anomaly-detection/changelog/#v1332).
 
 * BUGFIX: [vmalertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/): set `--cluster.label=<namespace>/<name>` for Alertmanager v0.26.0 and newer when `spec.replicaCount` is greater than 1 and `spec.additionalPeers` is empty. Previously, separate `VMAlertmanager` clusters could merge and share silences and the notification log if a pod IP of one cluster was reused by a pod of another. The label can be overridden with `spec.extraArgs: {cluster.label: <label>}` or removed with `spec.extraArgs: {cluster.label: ""}`. See [these docs](https://docs.victoriametrics.com/operator/resources/vmalertmanager/#high-availability) and [#2865](https://github.com/VictoriaMetrics/operator/issues/2865).

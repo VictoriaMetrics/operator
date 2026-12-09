@@ -255,6 +255,9 @@ func (c *UnauthorizedAccessConfigURLMap) validate() error {
 	if len(c.SrcPaths) == 0 && len(c.SrcHosts) == 0 && len(c.SrcQueryArgs) == 0 && len(c.SrcHeaders) == 0 {
 		return fmt.Errorf("incorrect url_map config at least of one src_paths,src_hosts,src_query_args or src_headers must be defined")
 	}
+	if err := c.URLMapCommon.validate(); err != nil {
+		return err
+	}
 	if len(c.URLPrefix) == 0 {
 		return fmt.Errorf("url_prefix cannot be empty for url_map")
 	}
@@ -336,6 +339,17 @@ type URLMapCommon struct {
 	// See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#dropping-request-path-prefix) for more details.
 	// +optional
 	DropSrcPathPrefixParts *int `json:"drop_src_path_prefix_parts,omitempty" yaml:"drop_src_path_prefix_parts,omitempty"`
+}
+
+// validate checks options, which vmauth rejects at config load
+func (c *URLMapCommon) validate() error {
+	if c.SrcQueryArgsMatchAll && len(c.SrcQueryArgs) == 0 {
+		return fmt.Errorf("src_query_args_match_all cannot be used without src_query_args")
+	}
+	if c.SrcHeadersMatchAll && len(c.SrcHeaders) == 0 {
+		return fmt.Errorf("src_headers_match_all cannot be used without src_headers")
+	}
+	return nil
 }
 
 // VMUserConfigOptions defines configuration options for VMUser object

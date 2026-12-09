@@ -87,6 +87,62 @@ func TestVMUser_Validate(t *testing.T) {
 		},
 	}, true)
 
+	// src_headers_match_all without src_headers
+	f(&VMUser{
+		Spec: VMUserSpec{
+			TargetRefs: []TargetRef{
+				{
+					Static:       &StaticRef{URL: "http://some-url"},
+					Paths:        []string{"/targets"},
+					URLMapCommon: URLMapCommon{SrcHeadersMatchAll: true},
+				},
+			},
+		},
+	}, true)
+
+	// src_query_args_match_all without src_query_args
+	f(&VMUser{
+		Spec: VMUserSpec{
+			TargetRefs: []TargetRef{
+				{
+					Static:       &StaticRef{URL: "http://some-url"},
+					Paths:        []string{"/targets"},
+					URLMapCommon: URLMapCommon{SrcQueryArgsMatchAll: true},
+				},
+			},
+		},
+	}, true)
+
+	// match_all options with matching lists
+	f(&VMUser{
+		Spec: VMUserSpec{
+			TargetRefs: []TargetRef{
+				{
+					Static: &StaticRef{URL: "http://some-url"},
+					Paths:  []string{"/targets"},
+					URLMapCommon: URLMapCommon{
+						SrcHeaders:           []string{"AccountID: 1", "ProjectID: 2"},
+						SrcHeadersMatchAll:   true,
+						SrcQueryArgs:         []string{"AccountID=1", "ProjectID=2"},
+						SrcQueryArgsMatchAll: true,
+					},
+				},
+			},
+		},
+	}, false)
+
+	// named ref with match_all only, src_headers may come from VMAuth spec.defaultTargetRefs
+	f(&VMUser{
+		Spec: VMUserSpec{
+			TargetRefs: []TargetRef{
+				{
+					Name:         "default-ref",
+					URLMapCommon: URLMapCommon{SrcHeadersMatchAll: true},
+				},
+			},
+		},
+	}, false)
+
 	// correct crd target
 	f(&VMUser{
 		Spec: VMUserSpec{

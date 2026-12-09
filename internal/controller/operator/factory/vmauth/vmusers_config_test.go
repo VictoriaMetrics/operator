@@ -1358,6 +1358,72 @@ func Test_buildConfig(t *testing.T) {
 		assert.Equal(t, o.want, string(got2))
 	}
 
+	// match_all from default target ref, skip only the user without src_headers
+	f(opts{
+		cr: &vmv1beta1.VMAuth{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-auth",
+				Namespace: "monitoring",
+			},
+			Spec: vmv1beta1.VMAuthSpec{
+				SelectAllByDefault: true,
+				DefaultTargetRefs: []vmv1beta1.TargetRef{
+					{
+						Name:   "tenant",
+						Static: &vmv1beta1.StaticRef{URL: "http://vmselect:8481"},
+						Paths:  []string{"/select/.+"},
+						URLMapCommon: vmv1beta1.URLMapCommon{
+							SrcHeadersMatchAll: true,
+						},
+					},
+				},
+			},
+		},
+		predefinedObjects: []runtime.Object{
+			&vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "bad",
+					Namespace: "monitoring",
+				},
+				Spec: vmv1beta1.VMUserSpec{
+					BearerToken: ptr.To("bad-token"),
+					TargetRefs: []vmv1beta1.TargetRef{
+						{Name: "tenant"},
+					},
+				},
+			},
+			&vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "ok",
+					Namespace: "monitoring",
+				},
+				Spec: vmv1beta1.VMUserSpec{
+					BearerToken: ptr.To("ok-token"),
+					TargetRefs: []vmv1beta1.TargetRef{
+						{
+							Name: "tenant",
+							URLMapCommon: vmv1beta1.URLMapCommon{
+								SrcHeaders: []string{"AccountID: 1", "ProjectID: 2"},
+							},
+						},
+					},
+				},
+			},
+		},
+		want: `users:
+- url_map:
+  - url_prefix:
+    - http://vmselect:8481
+    src_paths:
+    - /select/.+
+    src_headers:
+    - 'AccountID: 1'
+    - 'ProjectID: 2'
+    src_headers_match_all: true
+  bearer_token: ok-token
+`,
+	})
+
 	// with default target refs
 	f(opts{
 		cr: &vmv1beta1.VMAuth{

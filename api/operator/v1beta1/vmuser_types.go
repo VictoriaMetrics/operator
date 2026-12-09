@@ -207,6 +207,15 @@ func (r *TargetRef) Validate(isDefault, isRetryCodesSet bool) error {
 	if err := validateHTTPHeaders(r.RequestHeaders); err != nil {
 		return fmt.Errorf("failed to parse targetRef headers: %w", err)
 	}
+	// a named ref without crd or static is merged with the matching
+	// VMAuth spec.defaultTargetRefs entry, which may define src_headers or src_query_args,
+	// and the merged ref is validated again before config generation.
+	isUnresolvedNamedRef := len(r.Name) > 0 && r.CRD == nil && r.Static == nil
+	if !isDefault && !isUnresolvedNamedRef {
+		if err := r.validate(); err != nil {
+			return fmt.Errorf("targetRef validation failed: %w", err)
+		}
+	}
 	if isRetryCodesSet && len(r.RetryStatusCodes) > 0 {
 		return fmt.Errorf("retry_status_codes already set at global spec level")
 	}

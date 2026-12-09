@@ -1764,7 +1764,43 @@ func Test_buildEventRecorderConfig(t *testing.T) {
 			},
 		},
 		want: `file_outputs:
+- name: "0"
+  path: /var/lib/alertmanager/events.jsonl
+stdout_outputs:
+- name: "0"
+`,
+	})
+
+	// alertmanager older than v0.35.0 rejects output names
+	f(opts{
+		cr: &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-am", Namespace: "default"},
+			Spec: vmv1beta1.VMAlertmanagerSpec{
+				CommonAppsParams: vmv1beta1.CommonAppsParams{
+					Image: vmv1beta1.Image{Tag: "v0.34.2"},
+				},
+				EventRecorder: &vmv1beta1.VMAlertmanagerEventRecorder{
+					FileOutputs: []vmv1beta1.VMAlertmanagerEventRecorderFileOutput{
+						{Path: "/var/lib/alertmanager/events.jsonl"},
+					},
+					WebhookOutputs: []vmv1beta1.VMAlertmanagerEventRecorderWebhookOutput{
+						{URL: ptr.To("https://example.com/hook")},
+					},
+					KafkaOutputs: []vmv1beta1.VMAlertmanagerEventRecorderKafkaOutput{
+						{Brokers: []string{"kafka:9092"}, Topic: "am-events"},
+					},
+					StdoutOutput: true,
+				},
+			},
+		},
+		want: `file_outputs:
 - path: /var/lib/alertmanager/events.jsonl
+webhook_outputs:
+- url: https://example.com/hook
+kafka_outputs:
+- brokers:
+  - kafka:9092
+  topic: am-events
 stdout_outputs:
 - {}
 `,
@@ -1799,10 +1835,12 @@ stdout_outputs:
 			},
 		},
 		want: `webhook_outputs:
-- url: https://example.com/hook
+- name: "0"
+  url: https://example.com/hook
   batch: true
   batch_max_events: 50
-- url: https://secret.example.com/hook
+- name: "1"
+  url: https://secret.example.com/hook
 `,
 	})
 
@@ -1822,7 +1860,8 @@ stdout_outputs:
 			},
 		},
 		want: `webhook_outputs:
-- url: https://example.com/hook
+- name: "0"
+  url: https://example.com/hook
   max_retries: 1
 `,
 	})
@@ -1840,7 +1879,8 @@ stdout_outputs:
 			},
 		},
 		want: `webhook_outputs:
-- url: https://example.com/hook
+- name: "0"
+  url: https://example.com/hook
 `,
 	})
 
@@ -1873,7 +1913,8 @@ stdout_outputs:
 			},
 		},
 		want: `kafka_outputs:
-- brokers:
+- name: "0"
+  brokers:
   - kafka:9092
   topic: am-events
   format: protobuf
@@ -2794,5 +2835,102 @@ tls_client_config:
   cert_file: /etc/client/cert.pem
   key_file: /etc/client/cert.key
 `,
+	})
+}
+
+func TestCreateOrUpdateConfig_EventRecorderOutputNames(t *testing.T) {
+	type opts struct {
+		tag           string
+		configRawYaml string
+		eventRecorder *vmv1beta1.VMAlertmanagerEventRecorder
+		wantErr       string
+		wantInConfig  string
+		wantNoNames   bool
+	}
+	f := func(o opts) {
+		t.Helper()
+		ctx := context.TODO()
+		fclient := k8stools.GetTestClientWithObjects(nil)
+		cr := &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-am", Namespace: "default"},
+			Spec: vmv1beta1.VMAlertmanagerSpec{
+				CommonAppsParams: vmv1beta1.CommonAppsParams{
+					Image: vmv1beta1.Image{Tag: o.tag},
+				},
+				ConfigRawYaml: o.configRawYaml,
+				EventRecorder: o.eventRecorder,
+			},
+		}
+		err := CreateOrUpdateConfig(ctx, fclient, cr, nil)
+		if o.wantErr != "" {
+			assert.ErrorContains(t, err, o.wantErr)
+			return
+		}
+		assert.NoError(t, err)
+		var secret corev1.Secret
+		assert.NoError(t, fclient.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: cr.ConfigSecretName()}, &secret))
+		data, err := build.GunzipConfig(secret.Data[alertmanagerSecretConfigKeyGz])
+		assert.NoError(t, err)
+		assert.Contains(t, string(data), o.wantInConfig)
+		if o.wantNoNames {
+			assert.NotContains(t, string(data), "name: \"0\"")
+		}
+	}
+	eventRecorder := &vmv1beta1.VMAlertmanagerEventRecorder{
+		FileOutputs:  []vmv1beta1.VMAlertmanagerEventRecorderFileOutput{{Path: "/tmp/events.jsonl"}},
+		StdoutOutput: true,
+	}
+
+	// alertmanager v0.35.0 and newer: outputs are named
+	f(opts{
+		tag:           "v0.35.1",
+		eventRecorder: eventRecorder,
+		wantInConfig: `  file_outputs:
+  - name: "0"
+    path: /tmp/events.jsonl
+  stdout_outputs:
+  - name: "0"
+`,
+	})
+
+	// alertmanager older than v0.35.0: outputs have no name
+	f(opts{
+		tag:           "v0.34.2",
+		eventRecorder: eventRecorder,
+		wantInConfig: `  file_outputs:
+  - path: /tmp/events.jsonl
+  stdout_outputs:
+  - {}
+`,
+		wantNoNames: true,
+	})
+
+	// user-defined config without output names for alertmanager v0.35.0 and newer
+	f(opts{
+		tag: "v0.35.1",
+		configRawYaml: `route:
+  receiver: blackhole
+receivers:
+- name: blackhole
+event_recorder:
+  file_outputs:
+  - path: /tmp/events.jsonl
+`,
+		wantErr: "event_recorder file output requires a name",
+	})
+
+	// user-defined config with output names for alertmanager older than v0.35.0
+	f(opts{
+		tag: "v0.34.2",
+		configRawYaml: `route:
+  receiver: blackhole
+receivers:
+- name: blackhole
+event_recorder:
+  file_outputs:
+  - name: events
+    path: /tmp/events.jsonl
+`,
+		wantErr: "event_recorder.file_outputs[0].name requires alertmanager v0.35.0 or newer",
 	})
 }

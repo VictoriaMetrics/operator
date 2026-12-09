@@ -13,8 +13,13 @@ aliases:
 
 ## tip
 
+**Update note 1**: [vmalertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/): the default Alertmanager version is now [v0.35.1](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1). All `VMAlertmanager` pods that use the default image are rolled out once during this upgrade. Alertmanager v0.35.0 writes `spec.eventRecorder` events in the new `events/v2` schema, where alert labels, alert annotations and group labels are JSON maps. See [full Alertmanager v0.35.0 release notes](https://github.com/prometheus/alertmanager/releases/tag/v0.35.0).
+
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default versions for VM apps to [v1.158.0](https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.158.0).
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for VMAnomaly to [v1.33.2](https://docs.victoriametrics.com/anomaly-detection/changelog/#v1332).
+* Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for Alertmanager to [v0.35.1](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1).
+
+* FEATURE: [vmalertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/): support `spec.eventRecorder` for Alertmanager v0.35.0 and newer, which requires a name for each event recorder output. See [#2885](https://github.com/VictoriaMetrics/operator/pull/2885).
 
 * BUGFIX: [vmalertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/): set `--cluster.label=<namespace>/<name>` for Alertmanager v0.26.0 and newer when `spec.replicaCount` is greater than 1 and `spec.additionalPeers` is empty. Previously, separate `VMAlertmanager` clusters could merge and share silences and the notification log if a pod IP of one cluster was reused by a pod of another. The label can be overridden with `spec.extraArgs: {cluster.label: <label>}` or removed with `spec.extraArgs: {cluster.label: ""}`. See [these docs](https://docs.victoriametrics.com/operator/resources/vmalertmanager/#high-availability) and [#2865](https://github.com/VictoriaMetrics/operator/issues/2865).
 * BUGFIX: [vlagent](https://docs.victoriametrics.com/operator/resources/vlagent/): pass `spec.remoteWrite[].tlsConfig.certFile` and `spec.remoteWrite[].tlsConfig.keyFile` to vlagent as `-remoteWrite.tlsCertFile` and `-remoteWrite.tlsKeyFile`. Previously, these fields were ignored, and vlagent did not send a client certificate to remote write targets. See [#2873](https://github.com/VictoriaMetrics/operator/pull/2873).

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v2"
@@ -1610,11 +1611,19 @@ func buildEventRecorderConfig(cr *vmv1beta1.VMAlertmanager, ac *build.AssetsCach
 	if er == nil {
 		return cfg.items, nil
 	}
+	// Alertmanager v0.35.0 and newer require a unique name for each output, older versions reject it.
+	withNames := alertmanagerAtLeast(cr, eventRecorderOutputNameMinVersion)
+	setName := func(r *rawValue, idx int) {
+		if withNames {
+			r.set("name", strconv.Itoa(idx))
+		}
+	}
 
 	if len(er.FileOutputs) > 0 {
 		var fileOutputs []yaml.MapSlice
-		for _, fo := range er.FileOutputs {
+		for i, fo := range er.FileOutputs {
 			var r rawValue
+			setName(&r, i)
 			r.set("path", fo.Path)
 			fileOutputs = append(fileOutputs, r.items)
 		}
@@ -1625,6 +1634,7 @@ func buildEventRecorderConfig(cr *vmv1beta1.VMAlertmanager, ac *build.AssetsCach
 		var webhookOutputs []yaml.MapSlice
 		for i, wo := range er.WebhookOutputs {
 			var r rawValue
+			setName(&r, i)
 			switch {
 			case wo.URL != nil:
 				r.set("url", *wo.URL)
@@ -1663,6 +1673,7 @@ func buildEventRecorderConfig(cr *vmv1beta1.VMAlertmanager, ac *build.AssetsCach
 		var kafkaOutputs []yaml.MapSlice
 		for i, ko := range er.KafkaOutputs {
 			var r rawValue
+			setName(&r, i)
 			r.set("brokers", ko.Brokers)
 			r.set("topic", ko.Topic)
 			r.set("client_id", ko.ClientID)
@@ -1707,7 +1718,9 @@ func buildEventRecorderConfig(cr *vmv1beta1.VMAlertmanager, ac *build.AssetsCach
 	}
 
 	if er.StdoutOutput {
-		cfg.items = append(cfg.items, yaml.MapItem{Key: "stdout_outputs", Value: []yaml.MapSlice{{}}})
+		r := rawValue{items: yaml.MapSlice{}}
+		setName(&r, 0)
+		cfg.items = append(cfg.items, yaml.MapItem{Key: "stdout_outputs", Value: []yaml.MapSlice{r.items}})
 	}
 
 	return cfg.items, nil

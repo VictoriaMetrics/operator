@@ -2373,8 +2373,8 @@ func (af *alertmanagerFlags) UTF8StrictMode() bool { return true }
 // EnableAutoGOMEMLIMIT implements featurecontrol.Flagger interface
 func (af *alertmanagerFlags) EnableAutoGOMEMLIMIT() bool { return false }
 
-// EnableAutoGOMAXPROCS implements featurecontrol.Flagger interface
-func (af *alertmanagerFlags) EnableAutoGOMAXPROCS() bool { return false }
+// EnableMutedAlertsInNflog implements featurecontrol.Flagger interface
+func (af *alertmanagerFlags) EnableMutedAlertsInNflog() bool { return false }
 
 // EnableEventRecorder implements featurecontrol.Flagger interface
 func (af *alertmanagerFlags) EnableEventRecorder() bool { return false }

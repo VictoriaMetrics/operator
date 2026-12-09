@@ -118,6 +118,10 @@ func (pos *parsedObjects) buildConfig(ctx context.Context, rclient client.Client
 			if err := updateObjURLs(ref, false); err != nil {
 				return fmt.Errorf("failed to fetch VMUser=%s/%s spec.targetRefs[%d]: %w", user.Namespace, user.Name, i, err)
 			}
+			// check even with webhook, it skips unmerged named refs
+			if err := ref.ValidateMatchAll(); err != nil {
+				return fmt.Errorf("incorrect VMUser=%s/%s spec.targetRefs[%d]: %w", user.Namespace, user.Name, i, err)
+			}
 		}
 		if !build.MustSkipRuntimeValidation() {
 			if err := user.Validate(); err != nil {
@@ -461,6 +465,16 @@ func appendIfNotEmpty(src []string, key string, origin yaml.MapSlice) yaml.MapSl
 	return origin
 }
 
+func appendMatchAll(opt vmv1beta1.URLMapCommon, dst yaml.MapSlice) yaml.MapSlice {
+	if ptr.Deref(opt.SrcQueryArgsMatchAll, false) {
+		dst = append(dst, yaml.MapItem{Key: "src_query_args_match_all", Value: true})
+	}
+	if ptr.Deref(opt.SrcHeadersMatchAll, false) {
+		dst = append(dst, yaml.MapItem{Key: "src_headers_match_all", Value: true})
+	}
+	return dst
+}
+
 func buildUnauthorizedConfig(cr *vmv1beta1.VMAuth, objURLs map[string]string, ac *build.AssetsCache) ([]yaml.MapItem, error) {
 	var result []yaml.MapItem
 
@@ -532,6 +546,7 @@ func addURLMapCommonToYaml(dst yaml.MapSlice, opt vmv1beta1.URLMapCommon, isDefa
 	if !isDefaultRoute {
 		dst = appendIfNotEmpty(opt.SrcQueryArgs, "src_query_args", dst)
 		dst = appendIfNotEmpty(opt.SrcHeaders, "src_headers", dst)
+		dst = appendMatchAll(opt, dst)
 	}
 	dst = appendIfNotEmpty(opt.RequestHeaders, "headers", dst)
 	dst = appendIfNotEmpty(opt.ResponseHeaders, "response_headers", dst)
@@ -835,6 +850,7 @@ func genURLMaps(userName string, refs []vmv1beta1.TargetRef, result yaml.MapSlic
 		}
 		urlMap = appendIfNotEmpty(ref.SrcHeaders, "src_headers", urlMap)
 		urlMap = appendIfNotEmpty(ref.SrcQueryArgs, "src_query_args", urlMap)
+		urlMap = appendMatchAll(ref.URLMapCommon, urlMap)
 		if len(ref.RequestHeaders) > 0 {
 			urlMap = append(urlMap, yaml.MapItem{
 				Key:   "headers",

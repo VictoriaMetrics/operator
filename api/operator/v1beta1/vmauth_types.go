@@ -255,6 +255,9 @@ func (c *UnauthorizedAccessConfigURLMap) validate() error {
 	if len(c.SrcPaths) == 0 && len(c.SrcHosts) == 0 && len(c.SrcQueryArgs) == 0 && len(c.SrcHeaders) == 0 {
 		return fmt.Errorf("incorrect url_map config at least of one src_paths,src_hosts,src_query_args or src_headers must be defined")
 	}
+	if err := c.ValidateMatchAll(); err != nil {
+		return err
+	}
 	if len(c.URLPrefix) == 0 {
 		return fmt.Errorf("url_prefix cannot be empty for url_map")
 	}
@@ -288,6 +291,16 @@ type URLMapCommon struct {
 
 	// SrcHeaders is an optional list of headers, which must match request headers.
 	SrcHeaders []string `json:"src_headers,omitempty" yaml:"src_headers,omitempty"`
+
+	// SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+	// Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
+	// +optional
+	SrcQueryArgsMatchAll *bool `json:"src_query_args_match_all,omitempty" yaml:"src_query_args_match_all,omitempty"`
+
+	// SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+	// Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
+	// +optional
+	SrcHeadersMatchAll *bool `json:"src_headers_match_all,omitempty" yaml:"src_headers_match_all,omitempty"`
 
 	// DiscoverBackendIPs instructs discovering URLPrefix backend IPs via DNS.
 	DiscoverBackendIPs *bool `json:"discover_backend_ips,omitempty" yaml:"discover_backend_ips,omitempty"`
@@ -324,6 +337,17 @@ type URLMapCommon struct {
 	// See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#dropping-request-path-prefix) for more details.
 	// +optional
 	DropSrcPathPrefixParts *int `json:"drop_src_path_prefix_parts,omitempty" yaml:"drop_src_path_prefix_parts,omitempty"`
+}
+
+// ValidateMatchAll checks that match_all options have their lists, call it on a merged targetRef
+func (c *URLMapCommon) ValidateMatchAll() error {
+	if ptr.Deref(c.SrcQueryArgsMatchAll, false) && len(c.SrcQueryArgs) == 0 {
+		return fmt.Errorf("src_query_args_match_all cannot be used without src_query_args")
+	}
+	if ptr.Deref(c.SrcHeadersMatchAll, false) && len(c.SrcHeaders) == 0 {
+		return fmt.Errorf("src_headers_match_all cannot be used without src_headers")
+	}
+	return nil
 }
 
 // VMUserConfigOptions defines configuration options for VMUser object

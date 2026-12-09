@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"gopkg.in/yaml.v2"
+	"k8s.io/utils/ptr"
 )
 
 func TestVMAuthValidate(t *testing.T) {
@@ -105,6 +106,54 @@ spec:
 		wantErr: `incorrect cr.spec.UnauthorizedUserAccess syntax: incorrect url_map at idx=1: incorrect url_map config at least of one src_paths,src_hosts,src_query_args or src_headers must be defined`,
 	})
 
+	// match_all without list in url_map
+	f(opts{
+		src: `
+apiVersion: v1
+kind: VMAuth
+metadata:
+  name: must-fail
+spec:
+  unauthorizedUserAccessSpec:
+    url_map:
+      - url_prefix: http://some-url
+        src_paths: ["/path-1"]
+        src_headers_match_all: true`,
+		wantErr: `incorrect cr.spec.UnauthorizedUserAccess syntax: incorrect url_map at idx=0: src_headers_match_all cannot be used without src_headers`,
+	})
+
+	// match_all without list in unauthorizedAccessConfig
+	f(opts{
+		src: `
+apiVersion: v1
+kind: VMAuth
+metadata:
+  name: must-fail
+spec:
+  unauthorizedAccessConfig:
+    - url_prefix: http://some-url
+      src_paths: ["/path-1"]
+      src_headers_match_all: true`,
+		wantErr: `incorrect cr.spec.UnauthorizedAccessConfig: src_headers_match_all cannot be used without src_headers`,
+	})
+
+	// match_all with lists
+	f(opts{
+		src: `
+apiVersion: v1
+kind: VMAuth
+metadata:
+  name: must-pass
+spec:
+  unauthorizedUserAccessSpec:
+    url_map:
+      - url_prefix: http://some-url
+        src_headers: ["AccountID: 1", "ProjectID: 2"]
+        src_headers_match_all: true
+        src_query_args: ["AccountID=1", "ProjectID=2"]
+        src_query_args_match_all: true`,
+	})
+
 	// both unauthorizedUserAccessSpec and UnauthorizedUserAccess defined
 	f(opts{
 		src: `
@@ -128,6 +177,38 @@ spec:
       - http://url-1`,
 		wantErr: "at most one option can be used `spec.unauthorizedAccessConfig` or `spec.unauthorizedUserAccessSpec`, got both",
 	})
+}
+
+func TestVMAuthValidateTargetRefsMatchAll(t *testing.T) {
+	f := func(spec VMAuthSpec, wantErr string) {
+		t.Helper()
+		cr := VMAuth{Spec: spec}
+		if len(wantErr) > 0 {
+			assert.ErrorContains(t, cr.Validate(), wantErr)
+		} else {
+			assert.NoError(t, cr.Validate())
+		}
+	}
+
+	// match_all without list in unauthorized targetRefs
+	f(VMAuthSpec{
+		UnauthorizedUserAccessSpec: &VMAuthUnauthorizedUserAccessSpec{
+			TargetRefs: []TargetRef{{
+				Static:       &StaticRef{URL: "http://some-url"},
+				Paths:        []string{"/path-1"},
+				URLMapCommon: URLMapCommon{SrcQueryArgsMatchAll: ptr.To(true)},
+			}},
+		},
+	}, "targetRef validation failed: src_query_args_match_all cannot be used without src_query_args for unauthorized_user")
+
+	// match_all without list in defaultTargetRefs
+	f(VMAuthSpec{
+		DefaultTargetRefs: []TargetRef{{
+			Name:         "default-ref",
+			Static:       &StaticRef{URL: "http://some-url"},
+			URLMapCommon: URLMapCommon{SrcHeadersMatchAll: ptr.To(true)},
+		}},
+	}, "")
 }
 
 func TestVMAuth_PrefixedName(t *testing.T) {

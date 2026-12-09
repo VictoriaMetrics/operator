@@ -16,6 +16,7 @@ import (
 
 	vmv1 "github.com/VictoriaMetrics/operator/api/operator/v1"
 	vmv1beta1 "github.com/VictoriaMetrics/operator/api/operator/v1beta1"
+	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/build"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/k8stools"
 )
 
@@ -605,8 +606,8 @@ password: pass
 						URLMapCommon: vmv1beta1.URLMapCommon{
 							SrcQueryArgs:           []string{"AccountID=1", "ProjectID=2"},
 							SrcHeaders:             []string{"AccountID: 1", "ProjectID: 2"},
-							SrcQueryArgsMatchAll:   true,
-							SrcHeadersMatchAll:     true,
+							SrcQueryArgsMatchAll:   ptr.To(true),
+							SrcHeadersMatchAll:     ptr.To(true),
 							DiscoverBackendIPs:     ptr.To(true),
 							RequestHeaders:         []string{"X-Scope-OrgID: abc"},
 							ResponseHeaders:        []string{"RH1:V3"},
@@ -1358,7 +1359,7 @@ func Test_buildConfig(t *testing.T) {
 		assert.Equal(t, o.want, string(got2))
 	}
 
-	// match_all from default target ref, skip only the user without src_headers
+	// default match_all, skip only user without list
 	f(opts{
 		cr: &vmv1beta1.VMAuth{
 			ObjectMeta: metav1.ObjectMeta{
@@ -1373,7 +1374,7 @@ func Test_buildConfig(t *testing.T) {
 						Static: &vmv1beta1.StaticRef{URL: "http://vmselect:8481"},
 						Paths:  []string{"/select/.+"},
 						URLMapCommon: vmv1beta1.URLMapCommon{
-							SrcHeadersMatchAll: true,
+							SrcHeadersMatchAll: ptr.To(true),
 						},
 					},
 				},
@@ -1421,6 +1422,66 @@ func Test_buildConfig(t *testing.T) {
     - 'ProjectID: 2'
     src_headers_match_all: true
   bearer_token: ok-token
+`,
+	})
+
+	// named ref false overrides default match_all
+	f(opts{
+		cr: &vmv1beta1.VMAuth{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-auth",
+				Namespace: "monitoring",
+			},
+			Spec: vmv1beta1.VMAuthSpec{
+				SelectAllByDefault: true,
+				DefaultTargetRefs: []vmv1beta1.TargetRef{
+					{
+						Name:   "tenant",
+						Static: &vmv1beta1.StaticRef{URL: "http://vmselect:8481"},
+						Paths:  []string{"/select/.+"},
+						URLMapCommon: vmv1beta1.URLMapCommon{
+							SrcHeaders:           []string{"AccountID: 1", "ProjectID: 2"},
+							SrcHeadersMatchAll:   ptr.To(true),
+							SrcQueryArgs:         []string{"AccountID=1", "ProjectID=2"},
+							SrcQueryArgsMatchAll: ptr.To(true),
+						},
+					},
+				},
+			},
+		},
+		predefinedObjects: []runtime.Object{
+			&vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "any",
+					Namespace: "monitoring",
+				},
+				Spec: vmv1beta1.VMUserSpec{
+					BearerToken: ptr.To("any-token"),
+					TargetRefs: []vmv1beta1.TargetRef{
+						{
+							Name: "tenant",
+							URLMapCommon: vmv1beta1.URLMapCommon{
+								SrcHeadersMatchAll:   ptr.To(false),
+								SrcQueryArgsMatchAll: ptr.To(false),
+							},
+						},
+					},
+				},
+			},
+		},
+		want: `users:
+- url_map:
+  - url_prefix:
+    - http://vmselect:8481
+    src_paths:
+    - /select/.+
+    src_headers:
+    - 'AccountID: 1'
+    - 'ProjectID: 2'
+    src_query_args:
+    - AccountID=1
+    - ProjectID=2
+  bearer_token: any-token
 `,
 	})
 
@@ -2324,11 +2385,11 @@ unauthorized_user:
 							Paths: []string{"/"},
 							Hosts: []string{"host.com"},
 							URLMapCommon: vmv1beta1.URLMapCommon{
-								// SrcQueryArgs&SrcHeaders and their match_all options here will be skipped cause there is only one default route
+								// src_* options are dropped for the single default route
 								SrcQueryArgs:         []string{"AccountID=1", "ProjectID=2"},
 								SrcHeaders:           []string{"AccountID: 1", "ProjectID: 2"},
-								SrcQueryArgsMatchAll: true,
-								SrcHeadersMatchAll:   true,
+								SrcQueryArgsMatchAll: ptr.To(true),
+								SrcHeadersMatchAll:   ptr.To(true),
 								DiscoverBackendIPs:   ptr.To(true),
 								RequestHeaders:       []string{"X-Scope-OrgID: abc"},
 								ResponseHeaders:      []string{"X-Server-Hostname: a"},
@@ -3083,8 +3144,8 @@ unauthorized_user:
 							URLMapCommon: vmv1beta1.URLMapCommon{
 								SrcQueryArgs:         []string{"AccountID=1", "ProjectID=2"},
 								SrcHeaders:           []string{"AccountID: 1", "ProjectID: 2"},
-								SrcQueryArgsMatchAll: true,
-								SrcHeadersMatchAll:   true,
+								SrcQueryArgsMatchAll: ptr.To(true),
+								SrcHeadersMatchAll:   ptr.To(true),
 								DiscoverBackendIPs:   ptr.To(true),
 								RequestHeaders:       []string{"X-Scope-OrgID: abc"},
 								ResponseHeaders:      []string{"X-Server-Hostname: a"},
@@ -3747,4 +3808,82 @@ spec:
 	got, err := pos.buildConfig(ctx, testClient, cr, getAssetsCache(ctx, testClient, cr))
 	assert.NoError(t, err)
 	assert.Equal(t, "unauthorized_user:\n  access_log: {}\n", string(got))
+}
+
+func TestBuildConfig_MatchAllWithSkipRuntimeValidation(t *testing.T) {
+	// webhook mode skips runtime validation
+	build.SetSkipRuntimeValidation(true)
+	defer build.SetSkipRuntimeValidation(false)
+
+	ctx := context.TODO()
+	cr := &vmv1beta1.VMAuth{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-auth",
+			Namespace: "monitoring",
+		},
+		Spec: vmv1beta1.VMAuthSpec{
+			SelectAllByDefault: true,
+			DefaultTargetRefs: []vmv1beta1.TargetRef{
+				{
+					Name:   "tenant",
+					Static: &vmv1beta1.StaticRef{URL: "http://vmselect:8481"},
+					Paths:  []string{"/select/.+"},
+				},
+			},
+		},
+	}
+	bad := &vmv1beta1.VMUser{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "bad",
+			Namespace: "monitoring",
+		},
+		Spec: vmv1beta1.VMUserSpec{
+			BearerToken: ptr.To("bad-token"),
+			TargetRefs: []vmv1beta1.TargetRef{
+				{
+					Name: "tenant",
+					URLMapCommon: vmv1beta1.URLMapCommon{
+						SrcHeadersMatchAll: ptr.To(true),
+					},
+				},
+			},
+		},
+	}
+	// passes webhook, list may come from default ref
+	assert.NoError(t, bad.Validate())
+	ok := &vmv1beta1.VMUser{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "ok",
+			Namespace: "monitoring",
+		},
+		Spec: vmv1beta1.VMUserSpec{
+			BearerToken: ptr.To("ok-token"),
+			TargetRefs: []vmv1beta1.TargetRef{
+				{
+					Name: "tenant",
+					URLMapCommon: vmv1beta1.URLMapCommon{
+						SrcHeaders:         []string{"AccountID: 1", "ProjectID: 2"},
+						SrcHeadersMatchAll: ptr.To(true),
+					},
+				},
+			},
+		},
+	}
+	testClient := k8stools.GetTestClientWithObjects([]runtime.Object{bad, ok})
+	pos, err := selectUsers(ctx, testClient, cr)
+	assert.NoError(t, err)
+	got, err := pos.buildConfig(ctx, testClient, cr, getAssetsCache(ctx, testClient, cr))
+	assert.NoError(t, err)
+	assert.Equal(t, `users:
+- url_map:
+  - url_prefix:
+    - http://vmselect:8481
+    src_paths:
+    - /select/.+
+    src_headers:
+    - 'AccountID: 1'
+    - 'ProjectID: 2'
+    src_headers_match_all: true
+  bearer_token: ok-token
+`, string(got))
 }

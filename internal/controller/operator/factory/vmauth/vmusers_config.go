@@ -118,6 +118,10 @@ func (pos *parsedObjects) buildConfig(ctx context.Context, rclient client.Client
 			if err := updateObjURLs(ref, false); err != nil {
 				return fmt.Errorf("failed to fetch VMUser=%s/%s spec.targetRefs[%d]: %w", user.Namespace, user.Name, i, err)
 			}
+			// check even with webhook, it skips unmerged named refs
+			if err := ref.ValidateMatchAll(); err != nil {
+				return fmt.Errorf("incorrect VMUser=%s/%s spec.targetRefs[%d]: %w", user.Namespace, user.Name, i, err)
+			}
 		}
 		if !build.MustSkipRuntimeValidation() {
 			if err := user.Validate(); err != nil {
@@ -462,10 +466,10 @@ func appendIfNotEmpty(src []string, key string, origin yaml.MapSlice) yaml.MapSl
 }
 
 func appendMatchAll(opt vmv1beta1.URLMapCommon, dst yaml.MapSlice) yaml.MapSlice {
-	if opt.SrcQueryArgsMatchAll {
+	if ptr.Deref(opt.SrcQueryArgsMatchAll, false) {
 		dst = append(dst, yaml.MapItem{Key: "src_query_args_match_all", Value: true})
 	}
-	if opt.SrcHeadersMatchAll {
+	if ptr.Deref(opt.SrcHeadersMatchAll, false) {
 		dst = append(dst, yaml.MapItem{Key: "src_headers_match_all", Value: true})
 	}
 	return dst

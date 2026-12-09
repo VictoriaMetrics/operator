@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"gopkg.in/yaml.v2"
+	"k8s.io/utils/ptr"
 )
 
 func TestVMAuthValidate(t *testing.T) {
@@ -105,7 +106,7 @@ spec:
 		wantErr: `incorrect cr.spec.UnauthorizedUserAccess syntax: incorrect url_map at idx=1: incorrect url_map config at least of one src_paths,src_hosts,src_query_args or src_headers must be defined`,
 	})
 
-	// url_map with src_headers_match_all without src_headers
+	// match_all without list in url_map
 	f(opts{
 		src: `
 apiVersion: v1
@@ -121,7 +122,7 @@ spec:
 		wantErr: `incorrect cr.spec.UnauthorizedUserAccess syntax: incorrect url_map at idx=0: src_headers_match_all cannot be used without src_headers`,
 	})
 
-	// deprecated unauthorizedAccessConfig with src_headers_match_all without src_headers
+	// match_all without list in unauthorizedAccessConfig
 	f(opts{
 		src: `
 apiVersion: v1
@@ -136,7 +137,7 @@ spec:
 		wantErr: `incorrect cr.spec.UnauthorizedAccessConfig: src_headers_match_all cannot be used without src_headers`,
 	})
 
-	// match_all options with matching lists
+	// match_all with lists
 	f(opts{
 		src: `
 apiVersion: v1
@@ -189,23 +190,23 @@ func TestVMAuthValidateTargetRefsMatchAll(t *testing.T) {
 		}
 	}
 
-	// unauthorizedUserAccessSpec.targetRefs with src_query_args_match_all without src_query_args
+	// match_all without list in unauthorized targetRefs
 	f(VMAuthSpec{
 		UnauthorizedUserAccessSpec: &VMAuthUnauthorizedUserAccessSpec{
 			TargetRefs: []TargetRef{{
 				Static:       &StaticRef{URL: "http://some-url"},
 				Paths:        []string{"/path-1"},
-				URLMapCommon: URLMapCommon{SrcQueryArgsMatchAll: true},
+				URLMapCommon: URLMapCommon{SrcQueryArgsMatchAll: ptr.To(true)},
 			}},
 		},
 	}, "targetRef validation failed: src_query_args_match_all cannot be used without src_query_args for unauthorized_user")
 
-	// defaultTargetRefs with match_all only, src_headers may come from a referencing VMUser
+	// match_all without list in defaultTargetRefs
 	f(VMAuthSpec{
 		DefaultTargetRefs: []TargetRef{{
 			Name:         "default-ref",
 			Static:       &StaticRef{URL: "http://some-url"},
-			URLMapCommon: URLMapCommon{SrcHeadersMatchAll: true},
+			URLMapCommon: URLMapCommon{SrcHeadersMatchAll: ptr.To(true)},
 		}},
 	}, "")
 }

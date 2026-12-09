@@ -255,7 +255,7 @@ func (c *UnauthorizedAccessConfigURLMap) validate() error {
 	if len(c.SrcPaths) == 0 && len(c.SrcHosts) == 0 && len(c.SrcQueryArgs) == 0 && len(c.SrcHeaders) == 0 {
 		return fmt.Errorf("incorrect url_map config at least of one src_paths,src_hosts,src_query_args or src_headers must be defined")
 	}
-	if err := c.URLMapCommon.validate(); err != nil {
+	if err := c.ValidateMatchAll(); err != nil {
 		return err
 	}
 	if len(c.URLPrefix) == 0 {
@@ -292,17 +292,15 @@ type URLMapCommon struct {
 	// SrcHeaders is an optional list of headers, which must match request headers.
 	SrcHeaders []string `json:"src_headers,omitempty" yaml:"src_headers,omitempty"`
 
-	// SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-	// It's available since v1.157.0 version of vmauth.
-	// See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+	// SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+	// Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
 	// +optional
-	SrcQueryArgsMatchAll bool `json:"src_query_args_match_all,omitempty" yaml:"src_query_args_match_all,omitempty"`
+	SrcQueryArgsMatchAll *bool `json:"src_query_args_match_all,omitempty" yaml:"src_query_args_match_all,omitempty"`
 
-	// SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-	// It's available since v1.157.0 version of vmauth.
-	// See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+	// SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+	// Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
 	// +optional
-	SrcHeadersMatchAll bool `json:"src_headers_match_all,omitempty" yaml:"src_headers_match_all,omitempty"`
+	SrcHeadersMatchAll *bool `json:"src_headers_match_all,omitempty" yaml:"src_headers_match_all,omitempty"`
 
 	// DiscoverBackendIPs instructs discovering URLPrefix backend IPs via DNS.
 	DiscoverBackendIPs *bool `json:"discover_backend_ips,omitempty" yaml:"discover_backend_ips,omitempty"`
@@ -341,12 +339,12 @@ type URLMapCommon struct {
 	DropSrcPathPrefixParts *int `json:"drop_src_path_prefix_parts,omitempty" yaml:"drop_src_path_prefix_parts,omitempty"`
 }
 
-// validate checks options, which vmauth rejects at config load
-func (c *URLMapCommon) validate() error {
-	if c.SrcQueryArgsMatchAll && len(c.SrcQueryArgs) == 0 {
+// ValidateMatchAll checks that match_all options have their lists, call it on a merged targetRef
+func (c *URLMapCommon) ValidateMatchAll() error {
+	if ptr.Deref(c.SrcQueryArgsMatchAll, false) && len(c.SrcQueryArgs) == 0 {
 		return fmt.Errorf("src_query_args_match_all cannot be used without src_query_args")
 	}
-	if c.SrcHeadersMatchAll && len(c.SrcHeaders) == 0 {
+	if ptr.Deref(c.SrcHeadersMatchAll, false) && len(c.SrcHeaders) == 0 {
 		return fmt.Errorf("src_headers_match_all cannot be used without src_headers")
 	}
 	return nil

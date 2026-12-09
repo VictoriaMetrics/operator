@@ -4437,6 +4437,16 @@ func (in *URLMapCommon) DeepCopyInto(out *URLMapCommon) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.SrcQueryArgsMatchAll != nil {
+		in, out := &in.SrcQueryArgsMatchAll, &out.SrcQueryArgsMatchAll
+		*out = new(bool)
+		**out = **in
+	}
+	if in.SrcHeadersMatchAll != nil {
+		in, out := &in.SrcHeadersMatchAll, &out.SrcHeadersMatchAll
+		*out = new(bool)
+		**out = **in
+	}
 	if in.DiscoverBackendIPs != nil {
 		in, out := &in.DiscoverBackendIPs, &out.DiscoverBackendIPs
 		*out = new(bool)

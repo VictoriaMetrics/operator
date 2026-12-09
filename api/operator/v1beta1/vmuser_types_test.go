@@ -87,33 +87,49 @@ func TestVMUser_Validate(t *testing.T) {
 		},
 	}, true)
 
-	// src_headers_match_all without src_headers
+	// headers match_all without list
 	f(&VMUser{
 		Spec: VMUserSpec{
 			TargetRefs: []TargetRef{
 				{
 					Static:       &StaticRef{URL: "http://some-url"},
 					Paths:        []string{"/targets"},
-					URLMapCommon: URLMapCommon{SrcHeadersMatchAll: true},
+					URLMapCommon: URLMapCommon{SrcHeadersMatchAll: ptr.To(true)},
 				},
 			},
 		},
 	}, true)
 
-	// src_query_args_match_all without src_query_args
+	// query args match_all without list
 	f(&VMUser{
 		Spec: VMUserSpec{
 			TargetRefs: []TargetRef{
 				{
 					Static:       &StaticRef{URL: "http://some-url"},
 					Paths:        []string{"/targets"},
-					URLMapCommon: URLMapCommon{SrcQueryArgsMatchAll: true},
+					URLMapCommon: URLMapCommon{SrcQueryArgsMatchAll: ptr.To(true)},
 				},
 			},
 		},
 	}, true)
 
-	// match_all options with matching lists
+	// explicit false without lists
+	f(&VMUser{
+		Spec: VMUserSpec{
+			TargetRefs: []TargetRef{
+				{
+					Static: &StaticRef{URL: "http://some-url"},
+					Paths:  []string{"/targets"},
+					URLMapCommon: URLMapCommon{
+						SrcHeadersMatchAll:   ptr.To(false),
+						SrcQueryArgsMatchAll: ptr.To(false),
+					},
+				},
+			},
+		},
+	}, false)
+
+	// match_all with lists
 	f(&VMUser{
 		Spec: VMUserSpec{
 			TargetRefs: []TargetRef{
@@ -122,22 +138,22 @@ func TestVMUser_Validate(t *testing.T) {
 					Paths:  []string{"/targets"},
 					URLMapCommon: URLMapCommon{
 						SrcHeaders:           []string{"AccountID: 1", "ProjectID: 2"},
-						SrcHeadersMatchAll:   true,
+						SrcHeadersMatchAll:   ptr.To(true),
 						SrcQueryArgs:         []string{"AccountID=1", "ProjectID=2"},
-						SrcQueryArgsMatchAll: true,
+						SrcQueryArgsMatchAll: ptr.To(true),
 					},
 				},
 			},
 		},
 	}, false)
 
-	// named ref with match_all only, src_headers may come from VMAuth spec.defaultTargetRefs
+	// named ref, lists may come from defaultTargetRefs
 	f(&VMUser{
 		Spec: VMUserSpec{
 			TargetRefs: []TargetRef{
 				{
 					Name:         "default-ref",
-					URLMapCommon: URLMapCommon{SrcHeadersMatchAll: true},
+					URLMapCommon: URLMapCommon{SrcHeadersMatchAll: ptr.To(true)},
 				},
 			},
 		},

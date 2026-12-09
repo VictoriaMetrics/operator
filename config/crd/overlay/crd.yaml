@@ -9020,9 +9020,8 @@ spec:
                               type: array
                             src_headers_match_all:
                               description: |-
-                                SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-                                It's available since v1.157.0 version of vmauth.
-                                See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+                                SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+                                Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
                               type: boolean
                             src_query_args:
                               description: SrcQueryArgs is an optional list of query
@@ -9032,9 +9031,8 @@ spec:
                               type: array
                             src_query_args_match_all:
                               description: |-
-                                SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-                                It's available since v1.157.0 version of vmauth.
-                                See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+                                SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+                                Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
                               type: boolean
                             static:
                               description: |-
@@ -11642,9 +11640,8 @@ spec:
                                   type: array
                                 src_headers_match_all:
                                   description: |-
-                                    SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-                                    It's available since v1.157.0 version of vmauth.
-                                    See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+                                    SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+                                    Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
                                   type: boolean
                                 src_query_args:
                                   description: SrcQueryArgs is an optional list of
@@ -11655,9 +11652,8 @@ spec:
                                   type: array
                                 src_query_args_match_all:
                                   description: |-
-                                    SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-                                    It's available since v1.157.0 version of vmauth.
-                                    See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+                                    SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+                                    Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
                                   type: boolean
                                 static:
                                   description: |-
@@ -11965,9 +11961,8 @@ spec:
                                   type: array
                                 src_headers_match_all:
                                   description: |-
-                                    SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-                                    It's available since v1.157.0 version of vmauth.
-                                    See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+                                    SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+                                    Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
                                   type: boolean
                                 src_hosts:
                                   description: SrcHosts is an optional list of regular
@@ -11990,9 +11985,8 @@ spec:
                                   type: array
                                 src_query_args_match_all:
                                   description: |-
-                                    SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-                                    It's available since v1.157.0 version of vmauth.
-                                    See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+                                    SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+                                    Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
                                   type: boolean
                                 url_prefix:
                                   description: |-
@@ -42421,9 +42415,8 @@ spec:
                       type: array
                     src_headers_match_all:
                       description: |-
-                        SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-                        It's available since v1.157.0 version of vmauth.
-                        See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+                        SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+                        Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
                       type: boolean
                     src_query_args:
                       description: SrcQueryArgs is an optional list of query args,
@@ -42433,9 +42426,8 @@ spec:
                       type: array
                     src_query_args_match_all:
                       description: |-
-                        SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-                        It's available since v1.157.0 version of vmauth.
-                        See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+                        SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+                        Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
                       type: boolean
                     static:
                       description: |-
@@ -45014,9 +45006,8 @@ spec:
                           type: array
                         src_headers_match_all:
                           description: |-
-                            SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-                            It's available since v1.157.0 version of vmauth.
-                            See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+                            SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+                            Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
                           type: boolean
                         src_query_args:
                           description: SrcQueryArgs is an optional list of query args,
@@ -45026,9 +45017,8 @@ spec:
                           type: array
                         src_query_args_match_all:
                           description: |-
-                            SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-                            It's available since v1.157.0 version of vmauth.
-                            See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+                            SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+                            Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
                           type: boolean
                         static:
                           description: |-
@@ -45334,9 +45324,8 @@ spec:
                           type: array
                         src_headers_match_all:
                           description: |-
-                            SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-                            It's available since v1.157.0 version of vmauth.
-                            See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+                            SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+                            Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
                           type: boolean
                         src_hosts:
                           description: SrcHosts is an optional list of regular expressions,
@@ -45358,9 +45347,8 @@ spec:
                           type: array
                         src_query_args_match_all:
                           description: |-
-                            SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-                            It's available since v1.157.0 version of vmauth.
-                            See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+                            SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+                            Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
                           type: boolean
                         url_prefix:
                           description: |-
@@ -52824,9 +52812,8 @@ spec:
                               type: array
                             src_headers_match_all:
                               description: |-
-                                SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-                                It's available since v1.157.0 version of vmauth.
-                                See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+                                SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+                                Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
                               type: boolean
                             src_query_args:
                               description: SrcQueryArgs is an optional list of query
@@ -52836,9 +52823,8 @@ spec:
                               type: array
                             src_query_args_match_all:
                               description: |-
-                                SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-                                It's available since v1.157.0 version of vmauth.
-                                See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+                                SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+                                Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
                               type: boolean
                             static:
                               description: |-
@@ -55446,9 +55432,8 @@ spec:
                                   type: array
                                 src_headers_match_all:
                                   description: |-
-                                    SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-                                    It's available since v1.157.0 version of vmauth.
-                                    See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+                                    SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+                                    Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
                                   type: boolean
                                 src_query_args:
                                   description: SrcQueryArgs is an optional list of
@@ -55459,9 +55444,8 @@ spec:
                                   type: array
                                 src_query_args_match_all:
                                   description: |-
-                                    SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-                                    It's available since v1.157.0 version of vmauth.
-                                    See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+                                    SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+                                    Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
                                   type: boolean
                                 static:
                                   description: |-
@@ -55769,9 +55753,8 @@ spec:
                                   type: array
                                 src_headers_match_all:
                                   description: |-
-                                    SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-                                    It's available since v1.157.0 version of vmauth.
-                                    See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+                                    SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+                                    Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
                                   type: boolean
                                 src_hosts:
                                   description: SrcHosts is an optional list of regular
@@ -55794,9 +55777,8 @@ spec:
                                   type: array
                                 src_query_args_match_all:
                                   description: |-
-                                    SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-                                    It's available since v1.157.0 version of vmauth.
-                                    See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+                                    SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+                                    Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
                                   type: boolean
                                 url_prefix:
                                   description: |-
@@ -89282,9 +89264,8 @@ spec:
                       type: array
                     src_headers_match_all:
                       description: |-
-                        SrcHeadersMatchAll requires the request to match all SrcHeaders entries instead of at least one of them.
-                        It's available since v1.157.0 version of vmauth.
-                        See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header) for more details.
+                        SrcHeadersMatchAll requires all SrcHeaders to match instead of any.
+                        Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-header).
                       type: boolean
                     src_query_args:
                       description: SrcQueryArgs is an optional list of query args,
@@ -89294,9 +89275,8 @@ spec:
                       type: array
                     src_query_args_match_all:
                       description: |-
-                        SrcQueryArgsMatchAll requires the request to match all SrcQueryArgs entries instead of at least one of them.
-                        It's available since v1.157.0 version of vmauth.
-                        See [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg) for more details.
+                        SrcQueryArgsMatchAll requires all SrcQueryArgs to match instead of any.
+                        Available since vmauth v1.157.0, see [here](https://docs.victoriametrics.com/victoriametrics/vmauth/#routing-by-query-arg).
                       type: boolean
                     static:
                       description: |-

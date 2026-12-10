@@ -85,6 +85,9 @@ func (pos *ParsedObjects) Load(cr *vmv1.VMAnomaly, ac *build.AssetsCache) ([]byt
 	if err = checkRemovedModels(c.Models, cr.Spec.Image.Tag); err != nil {
 		return nil, fmt.Errorf("failed to validate anomaly configuration, name=%q: %w", cr.Name, err)
 	}
+	if err = checkStdPeriods(c.Models, cr.Spec.Image.Tag); err != nil {
+		return nil, fmt.Errorf("failed to validate anomaly configuration, name=%q: %w", cr.Name, err)
+	}
 	if err = c.validate(); err != nil {
 		return nil, fmt.Errorf("failed to validate anomaly configuration, name=%q: %w", cr.Name, err)
 	}
@@ -146,6 +149,7 @@ type server struct {
 	Port                        string `yaml:"port,omitempty"`
 	PathPrefix                  string `yaml:"path_prefix,omitempty"`
 	MaxConcurrentTasks          int    `yaml:"max_concurrent_tasks,omitempty"`
+	MaxTaskResultsBytes         string `yaml:"max_task_results_bytes,omitempty"`
 	UIDefaultState              string `yaml:"ui_default_state,omitempty"`
 	UseReaderConnectionSettings bool   `yaml:"use_reader_connection_settings,omitempty"`
 	TLSCertFile                 string `yaml:"tls_cert_file,omitempty"`

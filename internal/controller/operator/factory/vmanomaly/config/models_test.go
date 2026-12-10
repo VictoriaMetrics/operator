@@ -313,3 +313,78 @@ envelope: {class: temporal_envelope_multivariate}
 	f("latest", holtWinters)
 	f("", holtWinters)
 }
+
+func TestStdModelRoundTrip(t *testing.T) {
+	for _, class := range []string{"std", "model.online.StdModel"} {
+		for _, params := range []string{"", "period: 288\n", "period: [288, 2016]\nseasonal_smoothing: 0.1\nz_threshold: 3\n"} {
+			t.Run(class+params, func(t *testing.T) {
+				input := []byte("class: " + class + "\n" + params)
+				var m model
+				require.NoError(t, yaml.UnmarshalStrict(input, &m))
+				require.NoError(t, m.validate())
+				output, err := yaml.Marshal(&m)
+				require.NoError(t, err)
+				var before, after map[string]any
+				require.NoError(t, yaml.Unmarshal(input, &before))
+				require.NoError(t, yaml.Unmarshal(output, &after))
+				assert.Equal(t, before, after)
+			})
+		}
+	}
+	// a one-element list renders as an integer, which images older than v1.34.0 accept
+	var m model
+	require.NoError(t, yaml.UnmarshalStrict([]byte("class: std\nperiod: [288]\n"), &m))
+	output, err := yaml.Marshal(&m)
+	require.NoError(t, err)
+	assert.Contains(t, string(output), "period: 288\n")
+}
+
+func TestStdModelValidation(t *testing.T) {
+	for _, tc := range []struct{ params, wantErr string }{
+		{"period: 0", "period must contain positive integers"},
+		{"period: [288, -1]", "period must contain positive integers"},
+		{"period: [288, 288]", "period values must be distinct"},
+		{"period: daily", "period must be an integer or a list of integers"},
+		{"seasonal_smoothing: 0", "seasonal_smoothing must be in (0, 1]"},
+		{"seasonal_smoothing: 1.5", "seasonal_smoothing must be in (0, 1]"},
+	} {
+		t.Run(tc.params, func(t *testing.T) {
+			var m model
+			assert.ErrorContains(t, m.Validate([]byte("class: std\n"+tc.params)), tc.wantErr)
+		})
+	}
+	var m model
+	assert.NoError(t, m.Validate([]byte("class: std\nperiod: [2016, 288]\nseasonal_smoothing: 1\n")))
+}
+
+func TestCheckStdPeriods(t *testing.T) {
+	f := func(imageTag, models string, wantUsages ...string) {
+		t.Helper()
+		var parsed map[string]*model
+		require.NoError(t, yaml.Unmarshal([]byte(models), &parsed))
+		err := checkStdPeriods(parsed, imageTag)
+		if len(wantUsages) == 0 {
+			assert.NoError(t, err)
+			return
+		}
+		require.Error(t, err)
+		for _, usage := range wantUsages {
+			assert.Contains(t, err.Error(), usage)
+		}
+	}
+	periods := `
+daily_weekly: {class: std, period: [288, 2016]}
+daily: {class: std, period: 288}
+single: {class: std, period: [288]}
+`
+	// images older than v1.34.0 accept a single period only
+	f("v1.33.2", periods, "models.daily_weekly.period", "v1.34.0 or newer")
+	f("v1.33.2-dhi@sha256:0123456789abcdef", periods, "models.daily_weekly.period")
+	f("v1.33.2", "daily: {class: std, period: 288}\nsingle: {class: std, period: [288]}\n")
+	// v1.34.0 and newer, and unparsable tags, are left to vmanomaly
+	f("v1.34.0", periods)
+	f("v1.34.0-dhi", periods)
+	f("v1.34.0-rc1", periods)
+	f("latest", periods)
+	f("", periods)
+}

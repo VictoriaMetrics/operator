@@ -531,7 +531,11 @@ func CreateOrUpdateConfig(ctx context.Context, rclient client.Client, cr *vmv1be
 		return fmt.Errorf("cannot build gossip config: %w", err)
 	}
 
-	if err := vmv1beta1.ValidateAlertmanagerConfigSpec(alertmanagerConfig); err != nil {
+	validateConfig := vmv1beta1.ValidateAlertmanagerConfigSpec
+	if !alertmanagerAtLeast(cr, eventRecorderOutputNameMinVersion) {
+		validateConfig = vmv1beta1.ValidateAlertmanagerConfigSpecWithoutEventRecorderNames
+	}
+	if err := validateConfig(alertmanagerConfig); err != nil {
 		return fmt.Errorf("incorrect result configuration, config source=%s: %w", configSourceName, err)
 	}
 
@@ -662,6 +666,10 @@ var stdoutOutputMinVersion = semver.MustParse("v0.34.0")
 // event-recorder's webhook batch settings, added later than the base
 // event-recorder feature, see https://github.com/prometheus/alertmanager/blob/v0.34.0/eventrecorder/webhook.go
 var batchWebhookMinVersion = semver.MustParse("v0.34.0")
+
+// eventRecorderOutputNameMinVersion is the first Alertmanager release requiring a name
+// for each event-recorder output, see https://github.com/prometheus/alertmanager/pull/5393
+var eventRecorderOutputNameMinVersion = semver.MustParse("v0.35.0")
 
 // alertmanagerAtLeast reports whether cr's image version is at least minVersion.
 // Tags that cannot be parsed as a version, such as `latest`, are treated as newer than any release.

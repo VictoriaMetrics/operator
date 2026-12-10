@@ -1060,3 +1060,54 @@ func TestVMAlertmanagerConfig_ValidateArbitraryFSAccessWithoutHTTPConfig(t *test
 	}
 	assert.NoError(t, cr.ValidateArbitraryFSAccess())
 }
+
+func TestValidateAlertmanagerConfigSpecEventRecorderOutputNames(t *testing.T) {
+	const unnamed = `route:
+  receiver: blackhole
+receivers:
+- name: blackhole
+event_recorder:
+  file_outputs:
+  - path: /tmp/events.jsonl
+  stdout_outputs:
+  - {}
+`
+	const named = `route:
+  receiver: blackhole
+receivers:
+- name: blackhole
+event_recorder:
+  file_outputs:
+  - name: events
+    path: /tmp/events.jsonl
+  stdout_outputs:
+  - name: stdout
+`
+	const duplicated = `route:
+  receiver: blackhole
+receivers:
+- name: blackhole
+event_recorder:
+  webhook_outputs:
+  - name: hook
+    url: https://example.com/a
+  - name: hook
+    url: https://example.com/b
+`
+
+	// alertmanager v0.35.0 and newer require output names
+	assert.ErrorContains(t, ValidateAlertmanagerConfigSpec([]byte(unnamed)), "event_recorder file output requires a name")
+	assert.NoError(t, ValidateAlertmanagerConfigSpec([]byte(named)))
+	assert.ErrorContains(t, ValidateAlertmanagerConfigSpec([]byte(duplicated)), `output name "hook" is duplicated`)
+
+	// alertmanager older than v0.35.0 rejects output names
+	assert.NoError(t, ValidateAlertmanagerConfigSpecWithoutEventRecorderNames([]byte(unnamed)))
+	assert.ErrorContains(t, ValidateAlertmanagerConfigSpecWithoutEventRecorderNames([]byte(named)), "event_recorder.file_outputs[0].name requires alertmanager v0.35.0 or newer")
+
+	// unknown alertmanager version accepts both, other errors are still reported
+	assert.NoError(t, validateAlertmanagerConfigSpecAnyVersion([]byte(unnamed)))
+	assert.NoError(t, validateAlertmanagerConfigSpecAnyVersion([]byte(named)))
+	assert.ErrorContains(t, validateAlertmanagerConfigSpecAnyVersion([]byte(duplicated)), `output name "hook" is duplicated`)
+	assert.ErrorContains(t, validateAlertmanagerConfigSpecAnyVersion([]byte(unnamed+"unknown_field: 1\n")), "field unknown_field not found")
+	assert.ErrorContains(t, validateAlertmanagerConfigSpecAnyVersion([]byte("event_recorder: [")), "yaml")
+}

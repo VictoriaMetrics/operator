@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1938,6 +1939,83 @@ func ValidateAlertmanagerConfigSpec(srcYAML []byte) error {
 		return err
 	}
 	return nil
+}
+
+// ValidateAlertmanagerConfigSpecWithoutEventRecorderNames is ValidateAlertmanagerConfigSpec for Alertmanager older than v0.35.0,
+// which has no name for event_recorder outputs: it rejects named outputs instead of requiring a name for each.
+func ValidateAlertmanagerConfigSpecWithoutEventRecorderNames(srcYAML []byte) error {
+	data, err := addEventRecorderOutputNames(srcYAML, true)
+	if err != nil {
+		return err
+	}
+	return ValidateAlertmanagerConfigSpec(data)
+}
+
+// validateAlertmanagerConfigSpecAnyVersion is ValidateAlertmanagerConfigSpec that accepts event_recorder outputs
+// with and without a name, for use when the Alertmanager version is not known.
+func validateAlertmanagerConfigSpecAnyVersion(srcYAML []byte) error {
+	data, err := addEventRecorderOutputNames(srcYAML, false)
+	if err != nil {
+		return err
+	}
+	return ValidateAlertmanagerConfigSpec(data)
+}
+
+// eventRecorderOutputKeys lists the event_recorder output lists. Alertmanager v0.35.0 and newer require a name for each output.
+var eventRecorderOutputKeys = []string{"file_outputs", "webhook_outputs", "kafka_outputs", "stdout_outputs"}
+
+// addEventRecorderOutputNames adds a placeholder name to each event_recorder output without one.
+//
+// It is needed because Alertmanager v0.35.0 introduced a breaking change:
+// it requires a name for each event_recorder output,
+// while older versions reject the name field, see https://github.com/prometheus/alertmanager/pull/5393
+// and https://github.com/prometheus/alertmanager/blob/v0.35.1/eventrecorder/config.go#L81
+// The operator validates configs with the v0.35.1 parser only, so configs without names, which older
+// versions require, would always fail. The placeholder names let the parser check the rest of the config.
+// The result is used for validation only and is never written to the Alertmanager config.
+func addEventRecorderOutputNames(srcYAML []byte, rejectNamed bool) ([]byte, error) {
+	var cfg yaml.MapSlice
+	if err := yaml.Unmarshal(srcYAML, &cfg); err != nil {
+		return srcYAML, nil
+	}
+	var changed bool
+	for _, item := range cfg {
+		if item.Key != "event_recorder" {
+			continue
+		}
+		er, ok := item.Value.(yaml.MapSlice)
+		if !ok {
+			continue
+		}
+		for _, outputs := range er {
+			key, _ := outputs.Key.(string)
+			if !slices.Contains(eventRecorderOutputKeys, key) {
+				continue
+			}
+			list, ok := outputs.Value.([]any)
+			if !ok {
+				continue
+			}
+			for i, v := range list {
+				output, ok := v.(yaml.MapSlice)
+				if !ok {
+					continue
+				}
+				if slices.ContainsFunc(output, func(f yaml.MapItem) bool { return f.Key == "name" }) {
+					if rejectNamed {
+						return nil, fmt.Errorf("event_recorder.%s[%d].name requires alertmanager v0.35.0 or newer", key, i)
+					}
+					continue
+				}
+				list[i] = append(yaml.MapSlice{{Key: "name", Value: strconv.Itoa(i)}}, output...)
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return srcYAML, nil
+	}
+	return yaml.Marshal(cfg)
 }
 
 func validateTimeRangeForInterval(tr TimeRange) error {

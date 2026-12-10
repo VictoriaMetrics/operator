@@ -283,7 +283,7 @@ func (p *autoTunedOptimizationParams) validate() error {
 }
 
 // removedModelsVersion is the first vmanomaly release without the Holt-Winters and Isolation Forest models.
-// see https://docs.victoriametrics.com/anomaly-detection/components/models/#deprecations
+// see https://docs.victoriametrics.com/anomaly-detection/components/models/#removed-models
 var removedModelsVersion = semver.MustParse("v1.34.0")
 
 // removedModel marks model structs that are kept only for vmanomaly images older than removedModelsVersion.
@@ -324,7 +324,7 @@ func checkRemovedModels(models map[string]*model, imageTag string) error {
 	}
 	sort.Strings(used)
 	return fmt.Errorf("vmanomaly %s does not support the Holt-Winters and Isolation Forest models used in %s, removed in %s; "+
-		"migrate them (see https://docs.victoriametrics.com/anomaly-detection/guides/model-selection/) or use an image older than %s",
+		"migrate them (see https://docs.victoriametrics.com/anomaly-detection/components/models/#removed-models) or use an image older than %s",
 		tag, strings.Join(used, ", "), removedModelsVersion.Original(), removedModelsVersion.Original())
 }
 
@@ -529,8 +529,16 @@ type stdModel struct {
 	MinSamplesSeen    *int     `yaml:"min_n_samples_seen,omitempty"`
 }
 
+// minStdLayerPeriod is the smallest additional STD period vmanomaly accepts: every period except
+// the smallest adds a seasonal layer, which needs at least this many samples per cycle.
+const minStdLayerPeriod = 7
+
 func (m *stdModel) validate() error {
+	if m.Period != nil && len(m.Period) == 0 {
+		return fmt.Errorf("period must be an integer or a non-empty list of integers")
+	}
 	seen := make(map[int]struct{}, len(m.Period))
+	smallest := 0
 	for _, p := range m.Period {
 		if p < 1 {
 			return fmt.Errorf("period must contain positive integers, got %v", []int(m.Period))
@@ -539,6 +547,14 @@ func (m *stdModel) validate() error {
 			return fmt.Errorf("period values must be distinct, got %v", []int(m.Period))
 		}
 		seen[p] = struct{}{}
+		if smallest == 0 || p < smallest {
+			smallest = p
+		}
+	}
+	for _, p := range m.Period {
+		if p != smallest && p < minStdLayerPeriod {
+			return fmt.Errorf("additional periods must be at least %d, got %v", minStdLayerPeriod, []int(m.Period))
+		}
 	}
 	if s := m.SeasonalSmoothing; s != nil && (*s <= 0 || *s > 1) {
 		return fmt.Errorf("seasonal_smoothing must be in (0, 1], got %v", *s)

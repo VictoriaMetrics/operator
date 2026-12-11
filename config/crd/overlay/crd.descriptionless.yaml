@@ -20309,6 +20309,8 @@ spec:
                   maxConcurrentTasks:
                     minimum: 1
                     type: integer
+                  maxTaskResultsBytes:
+                    x-kubernetes-preserve-unknown-fields: true
                   pathPrefix:
                     type: string
                   port:

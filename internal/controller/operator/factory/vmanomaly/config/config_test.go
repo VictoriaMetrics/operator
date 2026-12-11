@@ -2189,7 +2189,9 @@ server:
 				Namespace: "monitoring",
 			},
 			Spec: vmv1.VMAnomalySpec{
-				License: &vmv1beta1.License{Key: ptr.To("test")},
+				// Isolation Forest is removed in vmanomaly v1.34.0
+				CommonAppsParams: vmv1beta1.CommonAppsParams{Image: vmv1beta1.Image{Tag: "v1.33.2"}},
+				License:          &vmv1beta1.License{Key: ptr.To("test")},
 				ConfigRawYaml: `
 models:
   m_iforest:
@@ -2258,7 +2260,9 @@ server:
 				Namespace: "monitoring",
 			},
 			Spec: vmv1.VMAnomalySpec{
-				License: &vmv1beta1.License{Key: ptr.To("test")},
+				// Isolation Forest is removed in vmanomaly v1.34.0
+				CommonAppsParams: vmv1beta1.CommonAppsParams{Image: vmv1beta1.Image{Tag: "v1.33.2"}},
+				License:          &vmv1beta1.License{Key: ptr.To("test")},
 				ConfigRawYaml: `
 models:
   m_iforest:
@@ -2313,6 +2317,158 @@ monitoring:
 server:
   port: "8490"
 `,
+	})
+
+	// models removed in vmanomaly v1.34.0 stop the rollout of v1.34.0+ images
+	f(opts{
+		cr: &vmv1.VMAnomaly{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-anomaly",
+				Namespace: "monitoring",
+			},
+			Spec: vmv1.VMAnomalySpec{
+				CommonAppsParams: vmv1beta1.CommonAppsParams{Image: vmv1beta1.Image{Tag: "v1.34.0-dhi"}},
+				License:          &vmv1beta1.License{Key: ptr.To("test")},
+				ConfigRawYaml: `
+models:
+  hw:
+    class: holtwinters
+    queries: ['q1']
+    seasonality: 1d
+schedulers:
+  s1:
+    class: periodic
+    infer_every: 1m
+    fit_window: 1h
+reader:
+  queries:
+    q1:
+      expr: up
+writer: {}
+`,
+				Reader: &vmv1.VMAnomalyReadersSpec{
+					DatasourceURL:  "http://reader.test",
+					SamplingPeriod: "30s",
+				},
+				Writer: &vmv1.VMAnomalyWritersSpec{
+					DatasourceURL: "http://writer.test",
+				},
+			},
+		},
+		wantErr: true,
+	})
+
+	// vmanomaly v1.34.0: STD accepts several periods and seasonal_smoothing; the server limits kept task results
+	f(opts{
+		cr: &vmv1.VMAnomaly{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-anomaly",
+				Namespace: "monitoring",
+			},
+			Spec: vmv1.VMAnomalySpec{
+				CommonAppsParams: vmv1beta1.CommonAppsParams{Image: vmv1beta1.Image{Tag: "v1.34.0-dhi"}},
+				License:          &vmv1beta1.License{Key: ptr.To("test")},
+				ConfigRawYaml: `
+models:
+  std:
+    class: std
+    queries: ['q1']
+    period: [288, 2016]
+    seasonal_smoothing: 0.1
+schedulers:
+  s1:
+    class: periodic
+    infer_every: 5m
+    fit_window: 14d
+reader:
+  queries:
+    q1:
+      expr: up
+writer: {}
+`,
+				Reader: &vmv1.VMAnomalyReadersSpec{
+					DatasourceURL:  "http://reader.test",
+					SamplingPeriod: "5m",
+				},
+				Writer: &vmv1.VMAnomalyWritersSpec{
+					DatasourceURL: "http://writer.test",
+				},
+				Server: &vmv1.VMAnomalyServerSpec{
+					MaxTaskResultsBytes: ptr.To(vmv1beta1.BytesString("512MiB")),
+				},
+			},
+		},
+		expected: `
+models:
+  std:
+    class: std
+    queries:
+    - q1
+    period:
+    - 288
+    - 2016
+    seasonal_smoothing: 0.1
+schedulers:
+  s1:
+    class: periodic
+    fit_window: 14d
+    infer_every: 5m
+reader:
+  class: vm
+  datasource_url: http://reader.test
+  sampling_period: 5m
+  queries:
+    q1:
+      expr: up
+writer:
+  class: vm
+  datasource_url: http://writer.test
+monitoring:
+  pull:
+    port: "8080"
+server:
+  port: "8490"
+  max_task_results_bytes: 512MiB
+`,
+	})
+
+	// several STD periods stop the rollout of images older than v1.34.0
+	f(opts{
+		cr: &vmv1.VMAnomaly{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-anomaly",
+				Namespace: "monitoring",
+			},
+			Spec: vmv1.VMAnomalySpec{
+				CommonAppsParams: vmv1beta1.CommonAppsParams{Image: vmv1beta1.Image{Tag: "v1.33.2-dhi"}},
+				License:          &vmv1beta1.License{Key: ptr.To("test")},
+				ConfigRawYaml: `
+models:
+  std:
+    class: std
+    queries: ['q1']
+    period: [288, 2016]
+schedulers:
+  s1:
+    class: periodic
+    infer_every: 5m
+    fit_window: 14d
+reader:
+  queries:
+    q1:
+      expr: up
+writer: {}
+`,
+				Reader: &vmv1.VMAnomalyReadersSpec{
+					DatasourceURL:  "http://reader.test",
+					SamplingPeriod: "5m",
+				},
+				Writer: &vmv1.VMAnomalyWritersSpec{
+					DatasourceURL: "http://writer.test",
+				},
+			},
+		},
+		wantErr: true,
 	})
 
 	// periodic scheduler with scatter_infer_jobs — regression test for #2328
@@ -2597,4 +2753,21 @@ server:
 `,
 	})
 
+}
+
+func TestServerValidate(t *testing.T) {
+	f := func(s server, wantErr string) {
+		t.Helper()
+		err := s.validate()
+		if wantErr == "" {
+			assert.NoError(t, err)
+			return
+		}
+		assert.ErrorContains(t, err, wantErr)
+	}
+
+	f(server{MaxTaskResultsBytes: "-1"}, "max_task_results_bytes must not be negative")
+	f(server{MaxConcurrentTasks: -1}, "max_concurrent_tasks must be a positive integer")
+	f(server{MaxTaskResultsBytes: "0"}, "")
+	f(server{MaxTaskResultsBytes: "512MiB"}, "")
 }

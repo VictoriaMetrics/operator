@@ -28,6 +28,104 @@ or [this](https://docs.victoriametrics.com/helm/victoria-metrics-k8s-stack/)).
 in addition, you can use [quickstart guide](https://docs.victoriametrics.com/operator/quick-start/) for
 installing VictoriaMetrics operator with helm-chart.
 
+### Installing with access to a single namespace
+
+Setting the operator's watch namespace limits reconciliation, but does not give the installer permission to create cluster-scoped resources.
+Ask your cluster administrator to create the namespace, install the CRDs from the matching operator release,
+and provision a ServiceAccount with the required RBAC.
+Use the [single namespace RBAC example](https://github.com/VictoriaMetrics/operator/blob/master/config/examples/operator_rbac_for_single_namespace.yaml)
+for the watched namespace and the [leader election permissions](https://github.com/VictoriaMetrics/operator/blob/master/config/rbac/leader_election_role.yaml)
+for the operator's namespace as a reference. The Helm chart enables leader election.
+
+For example, if all resources and the operator reside in a pre-existing namespace named `monitoring`,
+and the administrator has provisioned the ServiceAccount `vm-operator`, use the following values with the standalone
+`victoria-metrics-operator` chart:
+
+```yaml
+# namespaced-values.yaml
+watchNamespaces:
+  - monitoring
+crds:
+  enabled: false
+  plain: false
+rbac:
+  create: false
+  aggregatedClusterRoles:
+    enabled: false
+serviceAccount:
+  create: false
+  name: vm-operator
+admissionWebhooks:
+  enabled: false
+```
+
+The example omits chart-managed admission webhooks, so it does not provide webhook validation.
+If webhook validation is required by your cluster policy, ask the administrator to manage the installation with webhooks enabled instead.
+The administrator must also manage CRD upgrades and RBAC updates when upgrading the operator.
+
+Add the chart repository as described in the chart's installation instructions and use the existing namespace when installing:
+
+```sh
+helm upgrade --install vm-operator vm/victoria-metrics-operator \
+  --namespace monitoring -f namespaced-values.yaml
+```
+
+See [namespaced mode](https://docs.victoriametrics.com/operator/configuration/#namespaced-mode) for its limitations,
+including the restrictions on cluster-wide discovery and automatic PVC expansion.
+
+### Installing without Internet access
+
+Download a pinned version of the packaged chart on a machine with Internet access.
+The published package includes its chart dependencies, so there is no need to download them in the restricted environment.
+
+```sh
+helm repo add vm https://victoriametrics.github.io/helm-charts/
+helm repo update
+helm search repo vm/victoria-metrics-operator --versions
+
+CHART_VERSION=0.69.0 # replace with the chart version you intend to install
+helm pull vm/victoria-metrics-operator --version "$CHART_VERSION"
+```
+
+Transfer the downloaded chart archive to the machine used for installation.
+Mirror the container images required by the chart and the components you intend to deploy to a registry reachable by the cluster nodes.
+Preserve their repository paths and tags. For example, mirror `victoriametrics/operator`
+to `registry.example.com/victoriametrics/operator` and use:
+
+```yaml
+# registry-values.yaml
+global:
+  image:
+    registry: registry.example.com
+imagePullSecrets:
+  - name: registry-credentials
+```
+
+The chart sets the registry for its container images and passes it to the operator through `VM_CONTAINERREGISTRY`.
+The operator uses this prefix for its default component images, including the config reloader.
+Explicit image references with their own registry and custom sidecars or init containers may need separate overrides.
+The registry must contain all images and tags used by your configuration, including any enabled Helm hook jobs.
+Use the component image versions for the chosen operator release, not necessarily the chart version.
+
+If the registry requires authentication, provision the named image pull Secret in the operator's namespace.
+The Helm chart's `imagePullSecrets` applies to chart-managed pods, not to the pods created by the operator.
+Set `spec.imagePullSecrets` on your VictoriaMetrics custom resources (or the relevant component spec)
+and provision the corresponding Secrets in their namespaces. Omit the pull secret references for a registry that does not require authentication.
+
+Render the chart locally first to inspect its images and resources.
+Install directly from the archive rather than referencing the online Helm repository:
+
+```sh
+CHART_VERSION=0.69.0 # use the downloaded version
+helm template vm-operator "./victoria-metrics-operator-${CHART_VERSION}.tgz" \
+  --namespace monitoring -f registry-values.yaml
+helm upgrade --install vm-operator "./victoria-metrics-operator-${CHART_VERSION}.tgz" \
+  --namespace monitoring -f registry-values.yaml
+```
+
+If access is also limited to one namespace, supply `-f namespaced-values.yaml` from the previous section to both commands,
+after the administrator has prepared the cluster.
+
 ## Installing by Manifest
 
 Obtain release from releases page:

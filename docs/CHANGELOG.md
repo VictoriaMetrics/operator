@@ -14,9 +14,10 @@ aliases:
 ## tip
 
 **Update note 1**: [vmalertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/): the default Alertmanager version is now [v0.35.1](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1). All `VMAlertmanager` pods that use the default image are rolled out once during this upgrade. Alertmanager v0.35.0 writes `spec.eventRecorder` events in the new `events/v2` schema, where alert labels, alert annotations and group labels are JSON maps. See [full Alertmanager v0.35.0 release notes](https://github.com/prometheus/alertmanager/releases/tag/v0.35.0).
+**Update note 2**: [VMAnomaly](https://docs.victoriametrics.com/operator/resources/vmanomaly/): the default image is now `victoriametrics/vmanomaly:v1.34.0-dhi`, for [v1.34.0](https://docs.victoriametrics.com/anomaly-detection/changelog/#v1340). `VMAnomaly` resources without a pinned image tag are rolled out with it. v1.34.0 removes the Holt-Winters and Isolation Forest models: the operator rejects configs that still use them, and the existing pods keep running until the config is migrated or the image is pinned to v1.33.x. STD models refit once, and their legacy `args` are ignored. See the [vmanomaly migration guide](https://docs.victoriametrics.com/anomaly-detection/migration/).
 
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default versions for VM apps to [v1.158.0](https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.158.0).
-* Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for VMAnomaly to [v1.33.2](https://docs.victoriametrics.com/anomaly-detection/changelog/#v1332).
+* Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for VMAnomaly to [v1.34.0](https://docs.victoriametrics.com/anomaly-detection/changelog/#v1340).
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for Alertmanager to [v0.35.1](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1).
 
 * FEATURE: [vmalertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/): support `spec.eventRecorder` for Alertmanager v0.35.0 and newer, which requires a name for each event recorder output. See [#2885](https://github.com/VictoriaMetrics/operator/pull/2885).

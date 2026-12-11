@@ -16,6 +16,7 @@ aliases:
 **Update note 1**: [vmalertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/): the default Alertmanager version is now [v0.35.1](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1). All `VMAlertmanager` pods that use the default image are rolled out once during this upgrade. Alertmanager v0.35.0 writes `spec.eventRecorder` events in the new `events/v2` schema, where alert labels, alert annotations and group labels are JSON maps. See [full Alertmanager v0.35.0 release notes](https://github.com/prometheus/alertmanager/releases/tag/v0.35.0).
 
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default versions for VM apps to [v1.158.0](https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.158.0).
+* Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default versions for VL apps to [v1.56.0](https://github.com/VictoriaMetrics/VictoriaLogs/releases/tag/v1.56.0).
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for VMAnomaly to [v1.33.2](https://docs.victoriametrics.com/anomaly-detection/changelog/#v1332).
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for Alertmanager to [v0.35.1](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1).
 

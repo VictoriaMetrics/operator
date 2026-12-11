@@ -2754,3 +2754,20 @@ server:
 	})
 
 }
+
+func TestServerValidate(t *testing.T) {
+	f := func(s server, wantErr string) {
+		t.Helper()
+		err := s.validate()
+		if wantErr == "" {
+			assert.NoError(t, err)
+			return
+		}
+		assert.ErrorContains(t, err, wantErr)
+	}
+
+	f(server{MaxTaskResultsBytes: "-1"}, "max_task_results_bytes must not be negative")
+	f(server{MaxConcurrentTasks: -1}, "max_concurrent_tasks must be a positive integer")
+	f(server{MaxTaskResultsBytes: "0"}, "")
+	f(server{MaxTaskResultsBytes: "512MiB"}, "")
+}

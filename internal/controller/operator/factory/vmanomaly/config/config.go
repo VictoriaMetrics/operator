@@ -164,6 +164,10 @@ func (s *server) validate() error {
 	if s.MaxConcurrentTasks < 0 {
 		return fmt.Errorf("max_concurrent_tasks must be a positive integer, got %d", s.MaxConcurrentTasks)
 	}
+	// BytesString accepts any integer, while vmanomaly requires a non-negative size.
+	if strings.HasPrefix(s.MaxTaskResultsBytes, "-") {
+		return fmt.Errorf("max_task_results_bytes must not be negative, got %s", s.MaxTaskResultsBytes)
+	}
 	return nil
 }
 

@@ -315,7 +315,7 @@ envelope: {class: temporal_envelope_multivariate}
 }
 
 func TestStdModelRoundTrip(t *testing.T) {
-	for _, class := range []string{"std", "model.online.StdModel"} {
+	for _, class := range []string{"std", "model.online.StdModel", "model.std.StdModel"} {
 		for _, params := range []string{"", "period: 288\n", "period: [288, 2016]\nseasonal_smoothing: 0.1\nz_threshold: 3\n"} {
 			t.Run(class+params, func(t *testing.T) {
 				input := []byte("class: " + class + "\n" + params)
@@ -340,21 +340,22 @@ func TestStdModelRoundTrip(t *testing.T) {
 }
 
 func TestStdModelValidation(t *testing.T) {
-	for _, tc := range []struct{ params, wantErr string }{
-		{"period: 0", "period must contain positive integers"},
-		{"period: [288, -1]", "period must contain positive integers"},
-		{"period: [288, 288]", "period values must be distinct"},
-		{"period: []", "non-empty list of integers"},
-		{"period: [6, 5]", "additional periods must be at least 7"},
-		{"period: daily", "period must be an integer or a list of integers"},
-		{"seasonal_smoothing: 0", "seasonal_smoothing must be in (0, 1]"},
-		{"seasonal_smoothing: 1.5", "seasonal_smoothing must be in (0, 1]"},
-	} {
-		t.Run(tc.params, func(t *testing.T) {
-			var m model
-			assert.ErrorContains(t, m.Validate([]byte("class: std\n"+tc.params)), tc.wantErr)
-		})
+	f := func(params, wantErr string) {
+		t.Helper()
+		var m model
+		assert.ErrorContains(t, m.Validate([]byte("class: std\n"+params)), wantErr)
 	}
+
+	f("period: 0", "period must contain positive integers")
+	f("period: [288, -1]", "period must contain positive integers")
+	f("period: [288, 288]", "period values must be distinct")
+	f("period: []", "non-empty list of integers")
+	f("period: [6, 5]", "additional periods must be at least 7")
+	f("period: daily", "period must be an integer or a list of integers")
+	f("seasonal_smoothing: 0", "seasonal_smoothing must be in (0, 1]")
+	f("seasonal_smoothing: 1.5", "seasonal_smoothing must be in (0, 1]")
+	f("seasonal_smoothing: .nan", "seasonal_smoothing must be in (0, 1]")
+
 	var m model
 	assert.NoError(t, m.Validate([]byte("class: std\nperiod: [2016, 288]\nseasonal_smoothing: 1\n")))
 	assert.NoError(t, m.Validate([]byte("class: std\nperiod: [3, 7]\n")))

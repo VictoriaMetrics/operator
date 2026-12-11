@@ -286,14 +286,13 @@ func (p *autoTunedOptimizationParams) validate() error {
 // see https://docs.victoriametrics.com/anomaly-detection/components/models/#removed-models
 var removedModelsVersion = semver.MustParse("v1.34.0")
 
-// removedModel marks model structs that are kept only for vmanomaly images older than removedModelsVersion.
-type removedModel interface {
-	removedModel()
-}
-
+// isRemovedModel reports whether m is kept only for vmanomaly images older than removedModelsVersion.
 func isRemovedModel(m anomalyModel) bool {
-	_, ok := m.(removedModel)
-	return ok
+	switch m.(type) {
+	case *holtWintersModel, *isolationForestModel, *isolationForestMultivariateModel:
+		return true
+	}
+	return false
 }
 
 // checkRemovedModels rejects models that the vmanomaly image no longer supports, so reconciliation stops
@@ -381,8 +380,6 @@ func (m *holtWintersModel) validate() error {
 	return nil
 }
 
-func (*holtWintersModel) removedModel() {}
-
 // isolationForestModel is removed in vmanomaly v1.34.0 and kept for older images.
 type isolationForestModel struct {
 	commonModelParams `yaml:",inline"`
@@ -395,8 +392,6 @@ type isolationForestModel struct {
 func (m *isolationForestModel) validate() error {
 	return nil
 }
-
-func (*isolationForestModel) removedModel() {}
 
 // isolationForestMultivariateModel is removed in vmanomaly v1.34.0 and kept for older images.
 type isolationForestMultivariateModel struct {
@@ -411,8 +406,6 @@ type isolationForestMultivariateModel struct {
 func (m *isolationForestMultivariateModel) validate() error {
 	return nil
 }
-
-func (*isolationForestMultivariateModel) removedModel() {}
 
 type onlineMadModel struct {
 	commonModelParams `yaml:",inline"`
@@ -556,7 +549,7 @@ func (m *stdModel) validate() error {
 			return fmt.Errorf("additional periods must be at least %d, got %v", minStdLayerPeriod, []int(m.Period))
 		}
 	}
-	if s := m.SeasonalSmoothing; s != nil && (*s <= 0 || *s > 1) {
+	if s := m.SeasonalSmoothing; s != nil && !(*s > 0 && *s <= 1) {
 		return fmt.Errorf("seasonal_smoothing must be in (0, 1], got %v", *s)
 	}
 	return nil

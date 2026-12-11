@@ -34,12 +34,14 @@ Setting the operator's watch namespace limits reconciliation, but does not give 
 Ask your cluster administrator to create the namespace, install the CRDs from the matching operator release,
 and provision a ServiceAccount with the required RBAC.
 Use the [single namespace RBAC example](https://github.com/VictoriaMetrics/operator/blob/master/config/examples/operator_rbac_for_single_namespace.yaml)
-for the watched namespace and the [leader election permissions](https://github.com/VictoriaMetrics/operator/blob/master/config/rbac/leader_election_role.yaml)
-for the operator's namespace as a reference. The Helm chart enables leader election.
+as a reference for the watched namespace. The Helm chart enables leader election. In the operator's namespace,
+have the administrator create the [leader election Role](https://github.com/VictoriaMetrics/operator/blob/master/config/rbac/leader_election_role.yaml)
+and grant it to the pre-provisioned ServiceAccount using the [RoleBinding example](https://github.com/VictoriaMetrics/operator/blob/master/config/rbac/leader_election_role_binding.yaml).
 
 For example, if all resources and the operator reside in a pre-existing namespace named `monitoring`,
-and the administrator has provisioned the ServiceAccount `vm-operator`, use the following values with the standalone
-`victoria-metrics-operator` chart:
+have the administrator set the leader election Role and RoleBinding namespace to `monitoring` and the binding's
+ServiceAccount subject to `vm-operator` in `monitoring`. Once the administrator has provisioned the ServiceAccount
+and bound the required Roles, use the following values with the standalone `victoria-metrics-operator` chart:
 
 ```yaml
 # namespaced-values.yaml
@@ -107,7 +109,8 @@ Explicit image references with their own registry and custom sidecars or init co
 The registry must contain all images and tags used by your configuration, including any enabled Helm hook jobs.
 Use the component image versions for the chosen operator release, not necessarily the chart version.
 
-If the registry requires authentication, provision the named image pull Secret in the operator's namespace.
+Create the target namespace before installation, or ask your cluster administrator to create it.
+If the registry requires authentication, provision the named image pull Secret in that namespace before installation.
 The Helm chart's `imagePullSecrets` applies to chart-managed pods, not to the pods created by the operator.
 Set `spec.imagePullSecrets` on your VictoriaMetrics custom resources (or the relevant component spec)
 and provision the corresponding Secrets in their namespaces. Omit the pull secret references for a registry that does not require authentication.

@@ -136,7 +136,13 @@ OPERATOR_SA=$(kubectl -n "$OPERATOR_NAMESPACE" get deployment "$OPERATOR_DEPLOYM
   -o jsonpath='{.spec.template.spec.serviceAccountName}')
 ```
 
-If the container keeps restarting, check the previous container logs with `kubectl logs --previous` for the operator Pod.
+If the container keeps restarting, use the name of the affected operator Pod to retrieve the previous container logs:
+
+```sh
+OPERATOR_POD=vm-operator-pod-name # replace with the affected Pod name
+kubectl -n "$OPERATOR_NAMESPACE" logs "$OPERATOR_POD" --previous
+```
+
 For errors from a managed component such as `VMAgent` or its config reloader, check that component's logs and Pod
 ServiceAccount instead.
 
@@ -169,16 +175,19 @@ Use the result to narrow down the problem:
 
 - The operator fails at startup: check that the CRDs are installed and that the operator can list and watch each enabled controller's resources.
   See [startup checks](https://docs.victoriametrics.com/operator/setup/#custom-resource-definitions).
-- An individual object fails to reconcile: check the verb and resource reported in the error, including write permissions on
-  managed resources, `status` and `finalizers` subresources. Check the operator's leader election Lease permissions if its logs report a Lease error.
+- An individual object fails to reconcile: check the verb and resource reported in the error, including writes to
+  managed resources and their `status` subresources. For errors changing finalizers, check `patch` on the resource itself,
+  since the operator patches `metadata.finalizers`.
 - A managed component cannot discover targets or reload its configuration: check the component's ServiceAccount and
   the permissions described in [Managed component RBAC](#managed-component-rbac).
 - The Helm installation is rejected: check the permissions of the installation identity and ask the administrator to manage
   any required cluster-scoped resources. Setting `WATCH_NAMESPACE` restricts the runtime watch scope, not the installer's permissions.
 
 If a permission is missing, compare the effective Role or ClusterRole and its bindings with the RBAC manifests at the tag
-of your installed operator release. In namespaced mode, check each watched namespace and the operator's own namespace
-for leader election. Also check that the RoleBinding or ClusterRoleBinding references the correct ServiceAccount name and namespace,
+of your installed operator release. In namespaced mode, check controller permissions in each watched namespace.
+If the logs report a leader election Lease error, check Lease permissions in the namespace set by
+`--leader-elect-namespace`, which defaults to the operator Pod's namespace for in-cluster installations.
+Also check that the RoleBinding or ClusterRoleBinding references the correct ServiceAccount name and namespace,
 and that its `roleRef` points to the intended Role or ClusterRole.
 
 Ask the administrator to provide the missing permissions for the intended scope, rather than granting unrestricted cluster-wide access.

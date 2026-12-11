@@ -119,6 +119,84 @@ env:
 
 In this mode, operator creates namespaced discovery `Role` and `RoleBinding` objects for `VMAgent` and `VMSingle` in `team-a` and `team-b` instead of cluster-wide discovery RBAC for namespaced resources.
 
+### Troubleshooting Kubernetes permission errors
+
+When an operator installation or reconciliation fails with a `Forbidden` error, first identify the identity
+that made the rejected request. The operator, its managed components, and the user installing the Helm chart can have
+different permissions.
+
+For operator errors, check its logs and the ServiceAccount of its Deployment.
+Replace the namespace and Deployment name in the example with those of your installation:
+
+```sh
+OPERATOR_NAMESPACE=vm
+OPERATOR_DEPLOYMENT=vm-operator
+kubectl -n "$OPERATOR_NAMESPACE" logs "deployment/$OPERATOR_DEPLOYMENT"
+OPERATOR_SA=$(kubectl -n "$OPERATOR_NAMESPACE" get deployment "$OPERATOR_DEPLOYMENT" \
+  -o jsonpath='{.spec.template.spec.serviceAccountName}')
+```
+
+If the container keeps restarting, use the name of the affected operator Pod to retrieve the previous container logs:
+
+```sh
+OPERATOR_POD=vm-operator-pod-name # replace with the affected Pod name
+kubectl -n "$OPERATOR_NAMESPACE" logs "$OPERATOR_POD" --previous
+```
+
+For errors from a managed component such as `VMAgent` or its config reloader, check that component's logs and Pod
+ServiceAccount instead.
+
+The error should identify the API group, resource, verb and scope of the rejected request.
+For example, check whether the operator can list and watch `VMAgent` objects in a watched namespace:
+
+```sh
+WATCHED_NAMESPACE=vm
+kubectl auth can-i list vmagents.operator.victoriametrics.com \
+  --namespace "$WATCHED_NAMESPACE" --as "system:serviceaccount:${OPERATOR_NAMESPACE}:${OPERATOR_SA}"
+kubectl auth can-i watch vmagents.operator.victoriametrics.com \
+  --namespace "$WATCHED_NAMESPACE" --as "system:serviceaccount:${OPERATOR_NAMESPACE}:${OPERATOR_SA}"
+```
+
+Both commands should print `yes`. If either prints `no`, check the RBAC rules and bindings rather than retrying the reconcile.
+These checks must be run by someone authorized to impersonate the ServiceAccount, such as the cluster administrator.
+Without `--as`, `kubectl auth can-i` checks your own identity, not the operator's.
+In cluster-wide mode, replace `--namespace "$WATCHED_NAMESPACE"` with `--all-namespaces`.
+For cluster-scoped resources, such as nodes, omit both namespace options.
+
+Match the check to the reported request, including any subresource.
+For example, permission to update a `VMAgent` does not imply permission to update its status:
+
+```sh
+kubectl auth can-i update vmagents.operator.victoriametrics.com --subresource=status \
+  --namespace "$WATCHED_NAMESPACE" --as "system:serviceaccount:${OPERATOR_NAMESPACE}:${OPERATOR_SA}"
+```
+
+Use the result to narrow down the problem:
+
+- The operator fails at startup: check that the CRDs are installed and that the operator can list and watch each enabled controller's resources.
+  See [startup checks](https://docs.victoriametrics.com/operator/setup/#custom-resource-definitions).
+- An individual object fails to reconcile: check the verb and resource reported in the error, including writes to
+  managed resources and their `status` subresources. For errors changing finalizers, check `patch` on the resource itself,
+  since the operator patches `metadata.finalizers`.
+- A managed component cannot discover targets or reload its configuration: check the component's ServiceAccount and
+  the permissions described in [Managed component RBAC](#managed-component-rbac).
+- The Helm installation is rejected: check the permissions of the installation identity and ask the administrator to manage
+  any required cluster-scoped resources. Setting `WATCH_NAMESPACE` restricts the runtime watch scope, not the installer's permissions.
+
+If a permission is missing, compare the effective Role or ClusterRole and its bindings with the RBAC manifests at the tag
+of your installed operator release. In namespaced mode, check controller permissions in each watched namespace.
+If the logs report a leader election Lease error, check Lease permissions in the namespace set by
+`--leader-elect-namespace`, which defaults to the operator Pod's namespace for in-cluster installations.
+Also check that the RoleBinding or ClusterRoleBinding references the correct ServiceAccount name and namespace,
+and that its `roleRef` points to the intended Role or ClusterRole.
+
+Ask the administrator to provide the missing permissions for the intended scope, rather than granting unrestricted cluster-wide access.
+If `kubectl auth can-i` reports `yes` but the request still fails, check that the verb, subresource, namespace and identity match exactly.
+Admission webhooks, resource quotas and RBAC checks on creating Roles or RoleBindings can also reject a request after the initial
+authorization check; inspect the full error to determine the cause instead of widening privileges.
+
+To check permissions on existing resources before an upgrade, see [dry-run mode](https://docs.victoriametrics.com/operator/configuration/#dry-run-mode).
+
 ### Namespace isolation with enforced labels
 
 `enforcedNamespaceLabel` allows enforcing the namespace of the user-created operator object on metrics, alerting rules, and alert routing configuration.

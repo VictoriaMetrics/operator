@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	vmv1 "github.com/VictoriaMetrics/operator/api/operator/v1"
 	vmv1alpha1 "github.com/VictoriaMetrics/operator/api/operator/v1alpha1"
@@ -31,7 +32,7 @@ func vlAgentWriteTargetRef(vlAgents []*vmv1.VLAgent, owner *metav1.OwnerReferenc
 }
 
 func buildVMAuthLB(cr *vmv1alpha1.VLDistributed, zs *zones, excludeIds ...int) *vmv1beta1.VMAuth {
-	if !isVMAuthEnabled(cr) || build.IsControllerDisabled("VMAuth") {
+	if !ptr.Deref(cr.Spec.VMAuth.Enabled, true) || build.IsControllerDisabled("VMAuth") {
 		return nil
 	}
 	vmAuth := vmv1beta1.VMAuth{
@@ -42,21 +43,12 @@ func buildVMAuthLB(cr *vmv1alpha1.VLDistributed, zs *zones, excludeIds ...int) *
 		},
 		Spec: *cr.Spec.VMAuth.Spec.DeepCopy(),
 	}
-	writeExcludeIds := slices.Clone(excludeIds)
-	readExcludeIds := slices.Clone(excludeIds)
-	for i, mode := range zs.trafficModes {
-		switch mode {
-		case vmv1alpha1.VLDistributedTrafficModeReadOnly:
-			writeExcludeIds = append(writeExcludeIds, i)
-		case vmv1alpha1.VLDistributedTrafficModeWriteOnly:
-			readExcludeIds = append(readExcludeIds, i)
-		case vmv1alpha1.VLDistributedTrafficModeMaintenance:
-			writeExcludeIds = append(writeExcludeIds, i)
-			readExcludeIds = append(readExcludeIds, i)
-		}
-	}
-
 	owner := cr.AsOwner()
+	trafficWrite, trafficRead := podutil.TrafficExcludes(zs.trafficModes)
+	writeExcludeIds := append(slices.Clone(excludeIds), trafficWrite...)
+	readExcludeIds := append(slices.Clone(excludeIds), trafficRead...)
+	readExcludeIds = append(readExcludeIds, zs.staleReadExcludes(&owner, readExcludeIds)...)
+
 	var kind string
 	paths := []string{"/flags", "/metrics"}
 	if cr.Spec.BackendType == vmv1alpha1.VLDistributedBackendTypeVLSingle {

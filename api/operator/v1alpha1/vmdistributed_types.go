@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -91,15 +92,80 @@ type VMDistributedZoneCommon struct {
 	// UpdatePause is the time the operator should wait between zone updates to ensure a smooth transition.
 	// +optional
 	UpdatePause *metav1.Duration `json:"updatePause,omitempty"`
+	// StaleZoneExclusion excludes zones with a persistent queue of agents above thresholdBytes from read traffic
+	// until the queue stays at or below it for recoveryChecks consecutive checks.
+	// At least one zone always stays readable.
+	// +optional
+	// +notes={available_from: "v0.77.0"}
+	StaleZoneExclusion *StaleZoneExclusion `json:"staleZoneExclusion,omitempty"`
 }
 
-type VMDistributedTrafficMode string
+// StaleZoneExclusion configures exclusion of zones, which data is possibly stale, from read traffic.
+// A zone is considered stale while any agent has a persistent queue for this zone above ThresholdBytes.
+type StaleZoneExclusion struct {
+	// Enabled turns on exclusion of stale zones from read traffic.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+	// CheckInterval is the interval between checks of agents persistent queues.
+	// Defaults to 10s when not set.
+	// +optional
+	CheckInterval *metav1.Duration `json:"checkInterval,omitempty"`
+	// ThresholdBytes is the size of the persistent queue above which the zone is considered stale.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	ThresholdBytes int64 `json:"thresholdBytes,omitempty"`
+	// RecoveryChecks is the number of consecutive checks with a queue not above ThresholdBytes
+	// required to return the zone to read traffic. Defaults to 3 when not set.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	RecoveryChecks int32 `json:"recoveryChecks,omitempty"`
+}
 
 const (
-	VMDistributedTrafficModeReadWrite   VMDistributedTrafficMode = "read-write"
-	VMDistributedTrafficModeReadOnly    VMDistributedTrafficMode = "read-only"
-	VMDistributedTrafficModeWriteOnly   VMDistributedTrafficMode = "write-only"
-	VMDistributedTrafficModeMaintenance VMDistributedTrafficMode = "maintenance"
+	defaultStaleZoneCheckInterval  = 10 * time.Second
+	defaultStaleZoneRecoveryChecks = 3
+)
+
+// IsEnabled returns true if stale zones must be excluded from read traffic
+func (s *StaleZoneExclusion) IsEnabled() bool {
+	return s != nil && s.Enabled
+}
+
+// GetCheckInterval returns the interval between checks of persistent queues
+func (s *StaleZoneExclusion) GetCheckInterval() time.Duration {
+	if s == nil || s.CheckInterval == nil || s.CheckInterval.Duration <= 0 {
+		return defaultStaleZoneCheckInterval
+	}
+	return s.CheckInterval.Duration
+}
+
+// GetRecoveryChecks returns the number of consecutive checks required to return a zone to read traffic
+func (s *StaleZoneExclusion) GetRecoveryChecks() int {
+	if s == nil || s.RecoveryChecks < 1 {
+		return defaultStaleZoneRecoveryChecks
+	}
+	return int(s.RecoveryChecks)
+}
+
+// DistributedTrafficMode defines traffic allowed for a zone
+type DistributedTrafficMode string
+
+const (
+	DistributedTrafficModeReadWrite   DistributedTrafficMode = "read-write"
+	DistributedTrafficModeReadOnly    DistributedTrafficMode = "read-only"
+	DistributedTrafficModeWriteOnly   DistributedTrafficMode = "write-only"
+	DistributedTrafficModeMaintenance DistributedTrafficMode = "maintenance"
+)
+
+// Deprecated: use DistributedTrafficMode
+type VMDistributedTrafficMode = DistributedTrafficMode
+
+// Deprecated: use DistributedTrafficMode constants
+const (
+	VMDistributedTrafficModeReadWrite   = DistributedTrafficModeReadWrite
+	VMDistributedTrafficModeReadOnly    = DistributedTrafficModeReadOnly
+	VMDistributedTrafficModeWriteOnly   = DistributedTrafficModeWriteOnly
+	VMDistributedTrafficModeMaintenance = DistributedTrafficModeMaintenance
 )
 
 // VMDistributedBackendType defines the storage backend type for all zones.
@@ -119,7 +185,7 @@ type VMDistributedZone struct {
 	Name string `json:"name"`
 	// TrafficMode defines allowed traffic mode for a zone: read-only, write-only, read-write, maintenance
 	// +kubebuilder:validation:Enum=read-only;write-only;read-write;maintenance
-	TrafficMode VMDistributedTrafficMode `json:"trafficMode,omitempty"`
+	TrafficMode DistributedTrafficMode `json:"trafficMode,omitempty"`
 	// VMCluster defines a new inline or referencing existing one VMCluster.
 	// Mutually exclusive with VMSingle in the same zone.
 	// +optional

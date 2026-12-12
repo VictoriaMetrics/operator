@@ -4,36 +4,27 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
-	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmv1 "github.com/VictoriaMetrics/operator/api/operator/v1"
 	vmv1alpha1 "github.com/VictoriaMetrics/operator/api/operator/v1alpha1"
-	vmv1beta1 "github.com/VictoriaMetrics/operator/api/operator/v1beta1"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/logger"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/reconcile"
 	"github.com/VictoriaMetrics/operator/internal/podutil"
 )
 
-// VLBackend is implemented by *vmv1.VLCluster and *vmv1.VLSingle.
-type VLBackend interface {
-	metav1.Object
-	GetStatusMetadata() *vmv1beta1.StatusMetadata
-	GetRemoteWriteURL() string
-}
-
 // vlBackend wraps a VLCluster or VLSingle with zone-level reconcile state.
 type vlBackend struct {
-	obj         VLBackend
+	obj         podutil.Backend
 	prevAccepts bool
 }
 
@@ -42,30 +33,15 @@ type zones struct {
 	vlagents     []*vmv1.VLAgent
 	backends     []vlBackend
 	hasChanges   []bool
-	trafficModes []vmv1alpha1.VLDistributedTrafficMode
+	trafficModes []vmv1alpha1.DistributedTrafficMode
+	stale        func() sets.Set[string]
 }
 
 func (zs *zones) Len() int { return len(zs.vlagents) }
 
 // Apply custom sorting for storage backends and VLAgents updating first not existing or failed zones
 func (zs *zones) Less(i, j int) bool {
-	bi, bj := zs.backends[i].obj, zs.backends[j].obj
-	isNonOperationalI := bi.GetStatusMetadata().UpdateStatus != vmv1beta1.UpdateStatusOperational
-	isNonOperationalJ := bj.GetStatusMetadata().UpdateStatus != vmv1beta1.UpdateStatusOperational
-	if isNonOperationalI != isNonOperationalJ {
-		return isNonOperationalI
-	}
-	isZeroI := bi.GetCreationTimestamp().Time.IsZero()
-	isZeroJ := bj.GetCreationTimestamp().Time.IsZero()
-	if isZeroI != isZeroJ {
-		return isZeroI
-	}
-	genI := bi.GetStatusMetadata().ObservedGeneration
-	genJ := bj.GetStatusMetadata().ObservedGeneration
-	if genI != genJ {
-		return genI > genJ
-	}
-	return bi.GetName() < bj.GetName()
+	return podutil.BackendLess(zs.backends[i].obj, zs.backends[j].obj)
 }
 
 func (zs *zones) Swap(i, j int) {
@@ -106,7 +82,7 @@ func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistr
 		vlagents:     make([]*vmv1.VLAgent, len(cr.Spec.Zones)),
 		backends:     make([]vlBackend, len(cr.Spec.Zones)),
 		hasChanges:   make([]bool, len(cr.Spec.Zones)),
-		trafficModes: make([]vmv1alpha1.VLDistributedTrafficMode, len(cr.Spec.Zones)),
+		trafficModes: make([]vmv1alpha1.DistributedTrafficMode, len(cr.Spec.Zones)),
 	}
 	isVLSingle := cr.Spec.BackendType == vmv1alpha1.VLDistributedBackendTypeVLSingle
 	for i := range cr.Spec.Zones {
@@ -132,20 +108,9 @@ func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistr
 	for i := range cr.Spec.Zones {
 		z := &cr.Spec.Zones[i]
 		vlAgentName := z.VLAgentName(cr)
-		nsn := types.NamespacedName{
-			Name:      vlAgentName,
-			Namespace: cr.Namespace,
-		}
 		var vlAgent vmv1.VLAgent
-		if err := rclient.Get(ctx, nsn, &vlAgent); err != nil {
-			if !k8serrors.IsNotFound(err) {
-				return nil, fmt.Errorf("unexpected error during attempt to get VLAgent=%s: %w", nsn.String(), err)
-			}
-			vlAgent.ObjectMeta = metav1.ObjectMeta{
-				Name:            vlAgentName,
-				Namespace:       cr.Namespace,
-				OwnerReferences: []metav1.OwnerReference{cr.AsOwner()},
-			}
+		if err := podutil.GetOrInit(ctx, rclient, &vlAgent, vlAgentName, cr.Namespace, cr.AsOwner()); err != nil {
+			return nil, err
 		}
 		vlAgentCustomSpec, err := podutil.MergeSpecs(&cr.Spec.ZoneCommon.VLAgent.Spec, &z.VLAgent.Spec, z.Name)
 		if err != nil {
@@ -172,22 +137,7 @@ func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistr
 			}
 			vlAgentSpec.RemoteWrite = append(vlAgentSpec.RemoteWrite, *remoteWrite)
 		}
-		// sorting VLAgent's remote write configurations
-		orderMap := make(map[string]int)
-		for j, rw := range vlAgent.Spec.RemoteWrite {
-			orderMap[rw.URL] = j
-		}
-		sort.SliceStable(vlAgentSpec.RemoteWrite, func(k, j int) bool {
-			idxK, okK := orderMap[vlAgentSpec.RemoteWrite[k].URL]
-			idxJ, okJ := orderMap[vlAgentSpec.RemoteWrite[j].URL]
-			if !okK {
-				return false
-			}
-			if !okJ {
-				return true
-			}
-			return idxK < idxJ
-		})
+		podutil.SortByPrevOrder(vlAgentSpec.RemoteWrite, vlAgent.Spec.RemoteWrite, func(rw vmv1.VLAgentRemoteWriteSpec) string { return rw.URL })
 		prevAgentSpec := vlAgent.Spec
 		vlAgent.Spec = *vlAgentSpec
 		rclient.Scheme().Default(&vlAgent)
@@ -200,20 +150,9 @@ func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistr
 }
 
 func buildVLClusterBackend(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed, z *vmv1alpha1.VLDistributedZone) (vlBackend, bool, error) {
-	nsn := types.NamespacedName{
-		Name:      z.VLClusterName(cr),
-		Namespace: cr.Namespace,
-	}
 	var vlCluster vmv1.VLCluster
-	if err := rclient.Get(ctx, nsn, &vlCluster); err != nil {
-		if !k8serrors.IsNotFound(err) {
-			return vlBackend{}, false, fmt.Errorf("unexpected error during attempt to get VLCluster=%s: %w", nsn.String(), err)
-		}
-		vlCluster.ObjectMeta = metav1.ObjectMeta{
-			Name:            z.VLClusterName(cr),
-			Namespace:       cr.Namespace,
-			OwnerReferences: []metav1.OwnerReference{cr.AsOwner()},
-		}
+	if err := podutil.GetOrInit(ctx, rclient, &vlCluster, z.VLClusterName(cr), cr.Namespace, cr.AsOwner()); err != nil {
+		return vlBackend{}, false, err
 	}
 	vlClusterSpec, err := podutil.MergeSpecs(&cr.Spec.ZoneCommon.VLCluster.Spec, &z.VLCluster.Spec, z.Name)
 	if err != nil {
@@ -223,7 +162,7 @@ func buildVLClusterBackend(ctx context.Context, rclient client.Client, cr *vmv1a
 	vlCluster.Spec = *vlClusterSpec
 	rclient.Scheme().Default(&vlCluster)
 	// for maintenance and read-only modes setting VLInsert replicas down to 0 to enable VLAgent buffering
-	if (z.TrafficMode == vmv1alpha1.VLDistributedTrafficModeReadOnly || z.TrafficMode == vmv1alpha1.VLDistributedTrafficModeMaintenance) && vlCluster.Spec.VLInsert != nil {
+	if (z.TrafficMode == vmv1alpha1.DistributedTrafficModeReadOnly || z.TrafficMode == vmv1alpha1.DistributedTrafficModeMaintenance) && vlCluster.Spec.VLInsert != nil {
 		vlCluster.Spec.VLInsert.ReplicaCount = ptr.To(int32(0))
 	}
 	hasChange := !equality.Semantic.DeepEqual(&vlCluster.Spec, &prevClusterSpec)
@@ -234,20 +173,9 @@ func buildVLClusterBackend(ctx context.Context, rclient client.Client, cr *vmv1a
 }
 
 func buildVLSingleBackend(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed, z *vmv1alpha1.VLDistributedZone) (vlBackend, bool, error) {
-	nsn := types.NamespacedName{
-		Name:      z.VLSingleName(cr),
-		Namespace: cr.Namespace,
-	}
 	var vlSingle vmv1.VLSingle
-	if err := rclient.Get(ctx, nsn, &vlSingle); err != nil {
-		if !k8serrors.IsNotFound(err) {
-			return vlBackend{}, false, fmt.Errorf("unexpected error during attempt to get VLSingle=%s: %w", nsn.String(), err)
-		}
-		vlSingle.ObjectMeta = metav1.ObjectMeta{
-			Name:            z.VLSingleName(cr),
-			Namespace:       cr.Namespace,
-			OwnerReferences: []metav1.OwnerReference{cr.AsOwner()},
-		}
+	if err := podutil.GetOrInit(ctx, rclient, &vlSingle, z.VLSingleName(cr), cr.Namespace, cr.AsOwner()); err != nil {
+		return vlBackend{}, false, err
 	}
 	var commonSpec *vmv1.VLSingleSpec
 	if cr.Spec.ZoneCommon.VLSingle != nil {
@@ -337,7 +265,7 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 	case *vmv1.VLCluster:
 		newAcceptsWrites = obj.Spec.VLInsert != nil && ptr.Deref(obj.Spec.VLInsert.ReplicaCount, 1) > 0
 	case *vmv1.VLSingle:
-		newAcceptsWrites = mode != vmv1alpha1.VLDistributedTrafficModeReadOnly && mode != vmv1alpha1.VLDistributedTrafficModeMaintenance
+		newAcceptsWrites = podutil.AcceptsWrites(mode)
 	}
 	if newAcceptsWrites {
 		// wait for empty persistent queue before restoring in LB
@@ -357,7 +285,7 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 
 func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed, excludeIds ...int) error {
 	owner := cr.AsOwner()
-	if !isVMAuthEnabled(cr) {
+	if !ptr.Deref(cr.Spec.VMAuth.Enabled, true) {
 		return nil
 	}
 	vmAuth := buildVMAuthLB(cr, zs, excludeIds...)
@@ -367,87 +295,83 @@ func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1al
 	return reconcile.VMAuth(ctx, rclient, vmAuth, nil, &owner)
 }
 
-func isVMAuthEnabled(cr *vmv1alpha1.VLDistributed) bool {
-	if cr.Spec.VMAuth.Enabled == nil {
-		return true
-	}
-	return *cr.Spec.VMAuth.Enabled
-}
-
-var vlAgentQueueMetricQueries = []podutil.MetricQuery{
-	{Name: vlAgentQueueMetricName, Dimension: "url"},
-}
-
 func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, interval time.Duration, clusterIdx int) {
 	if reconcile.IsDryRun() {
 		return
 	}
-	backendURL := zs.backends[clusterIdx].obj.GetRemoteWriteURL()
-
-	backendName := zs.backends[clusterIdx].obj.GetName()
-	nsnCluster := types.NamespacedName{Name: backendName, Namespace: zs.vlagents[clusterIdx].Namespace}
-	logger.WithContext(ctx).Info("ensuring persistent queues are drained", "name", nsnCluster.String())
-
-	pollMetrics := func(pctx context.Context, nsn types.NamespacedName, addr string) error {
-		return wait.PollUntilContextCancel(pctx, interval, true, func(ctx context.Context) (done bool, err error) {
-			var metricValues map[string]map[string]float64
-			if metricValues, err = podutil.FetchMetricsValues(ctx, zs.httpClient, addr, vlAgentQueueMetricQueries); err != nil {
-				logger.WithContext(ctx).Error(err, "attempt to get metrics failed", "url", addr, "name", nsn.String())
-				return false, nil
-			}
-			for u, v := range metricValues[vlAgentQueueMetricName] {
-				if u != backendURL {
-					continue
-				}
-				if v > 0 {
-					logger.WithContext(ctx).V(1).Info("persistent queue on VLAgent instance is not ready", "url", addr, "name", nsn.String(), "size", v)
-					return false, nil
-				}
-			}
-			logger.WithContext(ctx).V(1).Info("all persistent queues on VLAgent for given backend were drained", "url", addr, "name", nsn.String())
-			return true, nil
-		})
-	}
-
-	var wg sync.WaitGroup
-	for i := range zs.vlagents {
-		vlAgent := zs.vlagents[i]
-		if vlAgent.CreationTimestamp.IsZero() {
-			continue
-		}
-		nsn := types.NamespacedName{
-			Name:      vlAgent.Name,
-			Namespace: vlAgent.Namespace,
-		}
-		m := podutil.NewManager(ctx)
-		wg.Go(func() {
-			wait.UntilWithContext(m.Ctx(), func(ctx context.Context) {
-				addrs := podutil.GetMetricsAddrs(ctx, rclient, vlAgent)
-				for addr := range addrs {
-					if m.Has(addr) {
-						continue
-					}
-					logger.WithContext(ctx).V(1).Info("start polling metrics from VLAgent instance", "url", addr, "name", nsn.String())
-					pctx := m.Add(addr)
-					wg.Go(func() {
-						if err := pollMetrics(pctx, nsn, addr); err != nil {
-							return
-						}
-						m.Stop(addr)
-					})
-				}
-				for _, addr := range m.IDs() {
-					if _, ok := addrs[addr]; !ok {
-						logger.WithContext(ctx).V(1).Info("stop polling metrics from VLAgent instance", "url", addr, "name", nsn.String())
-						m.Delete(addr)
-					}
-				}
-			}, defaultEndpointsUpdateInterval)
-		})
-	}
-	wg.Wait()
-
+	backend := zs.backends[clusterIdx].obj
+	nsn := types.NamespacedName{Name: backend.GetName(), Namespace: zs.vlagents[clusterIdx].Namespace}
+	logger.WithContext(ctx).Info("ensuring persistent queues are drained", "name", nsn.String())
+	podutil.WaitForEmptyPQ(ctx, rclient, zs.vlagents, backend.GetRemoteWriteURL(), podutil.WaitForEmptyPQOpts{
+		HTTPClient:     zs.httpClient,
+		MetricName:     vlAgentQueueMetricName,
+		Dimension:      "url",
+		CheckInterval:  interval,
+		MatchesBackend: func(labelValue, backendURL string) bool { return labelValue == backendURL },
+	}, defaultEndpointsUpdateInterval)
 	if ctx.Err() == nil {
-		logger.WithContext(ctx).Info("all persistent queues were drained", "name", nsnCluster.String())
+		logger.WithContext(ctx).Info("all persistent queues were drained", "name", nsn.String())
 	}
+}
+
+func (zs *zones) staleSet() sets.Set[string] {
+	if zs.stale == nil {
+		return nil
+	}
+	return zs.stale()
+}
+
+func (zs *zones) staleReadExcludes(owner *metav1.OwnerReference, excluded []int) []int {
+	urls := make([]string, len(zs.backends))
+	unroutable := slices.Clone(excluded)
+	for i := range zs.backends {
+		obj := zs.backends[i].obj
+		urls[i] = obj.GetRemoteWriteURL()
+		if obj.GetCreationTimestamp().Time.IsZero() || !podutil.HasOwnerReference(obj.GetOwnerReferences(), owner) {
+			unroutable = append(unroutable, i)
+		}
+	}
+	return podutil.StaleReadExcludes(urls, zs.staleSet(), unroutable)
+}
+
+// NewStaleZoneWatcher returns a watcher, which tracks zones with a non-empty persistent queue of VLAgents
+func NewStaleZoneWatcher(rclient client.Client) *podutil.StaleZoneWatcher {
+	return podutil.NewStaleZoneWatcher(rclient, podutil.StaleZoneSource{
+		MetricName: vlAgentQueueMetricName,
+		Dimension:  "url",
+		NewObject: func(nsn types.NamespacedName) client.Object {
+			return &vmv1alpha1.VLDistributed{ObjectMeta: metav1.ObjectMeta{Name: nsn.Name, Namespace: nsn.Namespace}}
+		},
+		Targets: podutil.DistributedTargets(func(ctx context.Context) ([]podutil.DistributedObject, error) {
+			var crs vmv1alpha1.VLDistributedList
+			if err := rclient.List(ctx, &crs); err != nil {
+				return nil, fmt.Errorf("failed to list VLDistributed: %w", err)
+			}
+			objects := make([]podutil.DistributedObject, 0, len(crs.Items))
+			for i := range crs.Items {
+				cr := &crs.Items[i]
+				objects = append(objects, podutil.DistributedObject{
+					Object:    cr,
+					Paused:    cr.Paused(),
+					Exclusion: cr.Spec.ZoneCommon.StaleZoneExclusion,
+					Zones: func(ctx context.Context) ([]string, []podutil.AgentMetrics, error) {
+						zs, err := getZones(ctx, rclient, cr)
+						if err != nil {
+							return nil, nil, err
+						}
+						urls := make([]string, len(zs.backends))
+						var agents []podutil.AgentMetrics
+						for j := range zs.backends {
+							urls[j] = zs.backends[j].obj.GetRemoteWriteURL()
+							if !zs.vlagents[j].CreationTimestamp.IsZero() {
+								agents = append(agents, zs.vlagents[j])
+							}
+						}
+						return urls, agents, nil
+					},
+				})
+			}
+			return objects, nil
+		}),
+	})
 }

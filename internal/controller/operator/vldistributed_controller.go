@@ -26,6 +26,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	vmv1alpha1 "github.com/VictoriaMetrics/operator/api/operator/v1alpha1"
 	vmv1beta1 "github.com/VictoriaMetrics/operator/api/operator/v1beta1"
@@ -33,6 +35,7 @@ import (
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/finalize"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/logger"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/vldistributed"
+	"github.com/VictoriaMetrics/operator/internal/podutil"
 )
 
 // VLDistributedReconciler reconciles a VLDistributed object
@@ -42,6 +45,7 @@ type VLDistributedReconciler struct {
 	Log          logr.Logger
 	OriginScheme *runtime.Scheme
 	name         string
+	staleZones   *podutil.StaleZoneWatcher
 }
 
 // Init implements crdController interface
@@ -96,7 +100,11 @@ func (r *VLDistributedReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 	r.Client.Scheme().Default(&instance)
 	result, err = reconcileAndTrackStatus(ctx, r.Client, instance.DeepCopy(), r.name, func() (ctrl.Result, error) {
-		if err := vldistributed.CreateOrUpdate(ctx, &instance, r); err != nil {
+		var opts []podutil.Option
+		if r.staleZones != nil {
+			opts = append(opts, podutil.WithStaleZones(r.staleZones))
+		}
+		if err := vldistributed.CreateOrUpdate(ctx, &instance, r, opts...); err != nil {
 			return result, fmt.Errorf("VLDistributed %s update failed: %w", instance.Name, err)
 		}
 
@@ -110,8 +118,13 @@ func (r *VLDistributedReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *VLDistributedReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.staleZones = vldistributed.NewStaleZoneWatcher(mgr.GetClient())
+	if err := mgr.Add(r.staleZones); err != nil {
+		return fmt.Errorf("cannot add stale zones watcher: %w", err)
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&vmv1alpha1.VLDistributed{}).
+		WatchesRawSource(source.Channel(r.staleZones.Events(), &handler.EnqueueRequestForObject{})).
 		WithOptions(getDefaultOptions()).
 		Complete(r)
 }

@@ -49,7 +49,9 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			mux := http.NewServeMux()
 			handler := func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprintf(w, `%s{url="http://vl-insert-test-dist-zone-1.default.svc:9481"} 0`, vlAgentQueueMetricName)
+				cluster := &vmv1.VLCluster{ObjectMeta: metav1.ObjectMeta{Name: "test-dist-zone-1", Namespace: "default"}, Spec: vmv1.VLClusterSpec{VLInsert: &vmv1.VLInsert{}}}
+				single := &vmv1.VLSingle{ObjectMeta: metav1.ObjectMeta{Name: "test-dist-zone-1", Namespace: "default"}}
+				fmt.Fprintf(w, "%s{url=%q} 0\n%s{url=%q} 0\n", vlAgentQueueMetricName, cluster.GetRemoteWriteURL(), vlAgentQueueMetricName, single.GetRemoteWriteURL())
 			}
 			mux.HandleFunc("/metrics", handler)
 			ts := httptest.NewServer(mux)
@@ -334,7 +336,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 				Zones: []vmv1alpha1.VLDistributedZone{
 					{
 						Name:        zoneName,
-						TrafficMode: vmv1alpha1.VLDistributedTrafficModeReadOnly,
+						TrafficMode: vmv1alpha1.DistributedTrafficModeReadOnly,
 						VLCluster:   zoneSpec,
 						VLAgent: vmv1alpha1.VLDistributedZoneAgent{
 							Spec: vmv1alpha1.VLDistributedZoneAgentSpec{
@@ -387,7 +389,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 				Zones: []vmv1alpha1.VLDistributedZone{
 					{
 						Name:        zoneName,
-						TrafficMode: vmv1alpha1.VLDistributedTrafficModeReadWrite,
+						TrafficMode: vmv1alpha1.DistributedTrafficModeReadWrite,
 						VLCluster:   zoneSpec,
 						VLAgent: vmv1alpha1.VLDistributedZoneAgent{
 							Spec: vmv1alpha1.VLDistributedZoneAgentSpec{
@@ -401,7 +403,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 		},
 		preRun: func(ctx context.Context, c *k8stools.ClientWithActions, cr *vmv1alpha1.VLDistributed) {
 			crCopy := cr.DeepCopy()
-			crCopy.Spec.Zones[0].TrafficMode = vmv1alpha1.VLDistributedTrafficModeReadOnly
+			crCopy.Spec.Zones[0].TrafficMode = vmv1alpha1.DistributedTrafficModeReadOnly
 			assert.NoError(t, CreateOrUpdate(ctx, crCopy, c))
 			c.Actions = nil
 		},
@@ -440,7 +442,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 				Zones: []vmv1alpha1.VLDistributedZone{
 					{
 						Name:        zoneName,
-						TrafficMode: vmv1alpha1.VLDistributedTrafficModeReadOnly,
+						TrafficMode: vmv1alpha1.DistributedTrafficModeReadOnly,
 						VLCluster:   zoneSpec,
 						VLAgent: vmv1alpha1.VLDistributedZoneAgent{
 							Spec: vmv1alpha1.VLDistributedZoneAgentSpec{

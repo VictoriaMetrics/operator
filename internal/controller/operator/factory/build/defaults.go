@@ -83,10 +83,14 @@ func addVMDistributedDefaults(objI any) {
 	if len(cr.Spec.BackendType) == 0 {
 		cr.Spec.BackendType = vmv1alpha1.VMDistributedBackendTypeVMCluster
 	}
+	if e := cr.Spec.ZoneCommon.StaleZoneExclusion; e != nil {
+		e.CheckInterval = &metav1.Duration{Duration: e.GetCheckInterval()}
+		e.RecoveryChecks = int32(e.GetRecoveryChecks())
+	}
 	for i := range cr.Spec.Zones {
 		z := &cr.Spec.Zones[i]
 		if len(z.TrafficMode) == 0 {
-			z.TrafficMode = vmv1alpha1.VMDistributedTrafficModeReadWrite
+			z.TrafficMode = vmv1alpha1.DistributedTrafficModeReadWrite
 		}
 	}
 	if cr.Spec.License.IsProvided() {
@@ -133,10 +137,14 @@ func addVLDistributedDefaults(objI any) {
 	if len(cr.Spec.BackendType) == 0 {
 		cr.Spec.BackendType = vmv1alpha1.VLDistributedBackendTypeVLCluster
 	}
+	if e := cr.Spec.ZoneCommon.StaleZoneExclusion; e != nil {
+		e.CheckInterval = &metav1.Duration{Duration: e.GetCheckInterval()}
+		e.RecoveryChecks = int32(e.GetRecoveryChecks())
+	}
 	for i := range cr.Spec.Zones {
 		z := &cr.Spec.Zones[i]
 		if len(z.TrafficMode) == 0 {
-			z.TrafficMode = vmv1alpha1.VLDistributedTrafficModeReadWrite
+			z.TrafficMode = vmv1alpha1.DistributedTrafficModeReadWrite
 		}
 	}
 	if cr.Spec.License.IsProvided() {

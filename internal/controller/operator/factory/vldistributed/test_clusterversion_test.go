@@ -57,9 +57,13 @@ func TestClusterVersionChange(t *testing.T) {
 		},
 	}
 
+	backendURL := (&vmv1.VLCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-dist-zone-1", Namespace: "default"},
+		Spec:       vmv1.VLClusterSpec{VLInsert: &vmv1.VLInsert{}},
+	}).GetRemoteWriteURL()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `%s{url="http://vl-insert-test-dist-zone-1.default.svc:9481"} 0`, vlAgentQueueMetricName)
+		fmt.Fprintf(w, `%s{url=%q} 0`, vlAgentQueueMetricName, backendURL)
 	})
 	ts := httptest.NewServer(mux)
 	defer ts.Close()

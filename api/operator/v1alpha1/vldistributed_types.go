@@ -88,15 +88,23 @@ type VLDistributedZoneCommon struct {
 	// UpdatePause is the time the operator should wait between zone updates to ensure a smooth transition.
 	// +optional
 	UpdatePause *metav1.Duration `json:"updatePause,omitempty"`
+	// StaleZoneExclusion excludes zones with a persistent queue of agents above thresholdBytes from read traffic
+	// until the queue stays at or below it for recoveryChecks consecutive checks.
+	// At least one zone always stays readable.
+	// +optional
+	// +notes={available_from: "v0.77.0"}
+	StaleZoneExclusion *StaleZoneExclusion `json:"staleZoneExclusion,omitempty"`
 }
 
-type VLDistributedTrafficMode string
+// Deprecated: use DistributedTrafficMode
+type VLDistributedTrafficMode = DistributedTrafficMode
 
+// Deprecated: use DistributedTrafficMode constants
 const (
-	VLDistributedTrafficModeReadWrite   VLDistributedTrafficMode = "read-write"
-	VLDistributedTrafficModeReadOnly    VLDistributedTrafficMode = "read-only"
-	VLDistributedTrafficModeWriteOnly   VLDistributedTrafficMode = "write-only"
-	VLDistributedTrafficModeMaintenance VLDistributedTrafficMode = "maintenance"
+	VLDistributedTrafficModeReadWrite   = DistributedTrafficModeReadWrite
+	VLDistributedTrafficModeReadOnly    = DistributedTrafficModeReadOnly
+	VLDistributedTrafficModeWriteOnly   = DistributedTrafficModeWriteOnly
+	VLDistributedTrafficModeMaintenance = DistributedTrafficModeMaintenance
 )
 
 // VLDistributedBackendType defines the storage backend type for all zones.
@@ -116,7 +124,7 @@ type VLDistributedZone struct {
 	Name string `json:"name"`
 	// TrafficMode defines allowed traffic mode for a zone: read-only, write-only, read-write, maintenance
 	// +kubebuilder:validation:Enum=read-only;write-only;read-write;maintenance
-	TrafficMode VLDistributedTrafficMode `json:"trafficMode,omitempty"`
+	TrafficMode DistributedTrafficMode `json:"trafficMode,omitempty"`
 	// VLCluster defines a new inline or referencing existing one VLCluster.
 	// Mutually exclusive with VLSingle in the same zone.
 	// +optional

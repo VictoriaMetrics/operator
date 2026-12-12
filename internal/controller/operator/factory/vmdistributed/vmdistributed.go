@@ -6,12 +6,14 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmv1alpha1 "github.com/VictoriaMetrics/operator/api/operator/v1alpha1"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/build"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/logger"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/reconcile"
+	"github.com/VictoriaMetrics/operator/internal/podutil"
 )
 
 const (
@@ -23,7 +25,7 @@ const (
 )
 
 // CreateOrUpdate handles VM deployment reconciliation.
-func CreateOrUpdate(ctx context.Context, cr *vmv1alpha1.VMDistributed, rclient client.Client) error {
+func CreateOrUpdate(ctx context.Context, cr *vmv1alpha1.VMDistributed, rclient client.Client, opts ...podutil.Option) error {
 	// No actions performed if CR is paused
 	if cr.Paused() {
 		return nil
@@ -46,24 +48,18 @@ func CreateOrUpdate(ctx context.Context, cr *vmv1alpha1.VMDistributed, rclient c
 	if err != nil {
 		return fmt.Errorf("failed to build distributed zones VMDistributed=%s: %w", nsn.String(), err)
 	}
+	if p := podutil.NewOptions(opts...).StaleZones; p != nil && cr.Spec.ZoneCommon.StaleZoneExclusion.IsEnabled() {
+		zs.stale = func() sets.Set[string] { return p.Stale(nsn) }
+	}
 
-	// Apply changes to VMClusters one by one if new spec needs to be applied
-	lastZoneIdx := max(0, len(cr.Spec.Zones)-1)
-	for i := range cr.Spec.Zones {
-		if err := zs.upgrade(ctx, rclient, cr, i); err != nil {
-			return err
-		}
-
-		// Sleep for zoneUpdatePause time between VMClusters updates (unless its the last one)
-		if i != lastZoneIdx && zs.hasChanges[i] && !reconcile.IsDryRun() {
-			item := fmt.Sprintf("%d/%d", i+1, len(cr.Spec.Zones))
-			logger.WithContext(ctx).Info("pausing between zone updates", "name", nsn.String(), "zone", item, "updatePause", cr.Spec.ZoneCommon.UpdatePause.Duration)
-			select {
-			case <-time.After(cr.Spec.ZoneCommon.UpdatePause.Duration):
-			case <-ctx.Done():
-				return fmt.Errorf("update of VMDistributed=%s was canceled by controller", nsn.String())
-			}
-		}
+	pause := cr.Spec.ZoneCommon.UpdatePause.Duration
+	if reconcile.IsDryRun() {
+		pause = 0
+	}
+	if err := podutil.UpgradeZones(ctx, cr, zs.hasChanges, pause, func(i int) error {
+		return zs.upgrade(ctx, rclient, cr, i)
+	}); err != nil {
+		return err
 	}
 
 	logger.WithContext(ctx).Info("reconciliation completed", "name", nsn.String())

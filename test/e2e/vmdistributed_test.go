@@ -961,7 +961,7 @@ var _ = Describe("e2e VMDistributed", Label("vm", "vmdistributed"), func() {
 					if err := k8sClient.Get(ctx, nsn, &obj); err != nil {
 						return err
 					}
-					obj.Spec.Zones[0].TrafficMode = vmv1alpha1.VMDistributedTrafficModeReadOnly
+					obj.Spec.Zones[0].TrafficMode = vmv1alpha1.DistributedTrafficModeReadOnly
 					return k8sClient.Update(ctx, &obj)
 				}, eventualDistributedExpandingTimeout).ShouldNot(HaveOccurred())
 			}, vmv1beta1.UpdateStatusOperational)
@@ -977,7 +977,7 @@ var _ = Describe("e2e VMDistributed", Label("vm", "vmdistributed"), func() {
 					if err := k8sClient.Get(ctx, nsn, &obj); err != nil {
 						return err
 					}
-					obj.Spec.Zones[0].TrafficMode = vmv1alpha1.VMDistributedTrafficModeReadWrite
+					obj.Spec.Zones[0].TrafficMode = vmv1alpha1.DistributedTrafficModeReadWrite
 					return k8sClient.Update(ctx, &obj)
 				}, eventualDistributedExpandingTimeout).ShouldNot(HaveOccurred())
 			}, vmv1beta1.UpdateStatusOperational)

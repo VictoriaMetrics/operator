@@ -34,7 +34,7 @@ The `VMDistributed` resource allows you to configure various aspects of your Vic
 
 ### `VMDistributedZoneCommon`
 
-Every field except `readyTimeout` and `updatePause` is a default for each zone and can use the `%ZONE%` placeholder. Values set in a zone are merged on top of it.
+Every field except `readyTimeout`, `updatePause` and `staleZoneExclusion` is a default for each zone and can use the `%ZONE%` placeholder. Values set in a zone are merged on top of it.
 
 *   `vmcluster`: Default `VMDistributedZoneCluster` for each zone. Must not be set when `spec.backendType: VMSingle`.
 *   `vmsingle`: Default `VMDistributedZoneSingle` for each zone. Must not be set when `spec.backendType: VMCluster`.
@@ -42,6 +42,11 @@ Every field except `readyTimeout` and `updatePause` is a default for each zone a
 *   `remoteWrite`: Default remote write settings that every zone's `vmagent` uses to write to the zone's backend, for example `basicAuth`, `tlsConfig`, `sendTimeout` and `headers`. See [`VMDistributedZoneRemoteWriteSpec`](https://docs.victoriametrics.com/operator/api/#v1alpha1-vmdistributedzoneremotewritespec) for all fields. The URL is set by the operator.
 *   `readyTimeout`: The readiness timeout for each zone update. Default is `5m`.
 *   `updatePause`: Time the operator should wait between zone updates to ensure a smooth transition. Default is `1m`.
+*   `staleZoneExclusion` {{% available_from "v0.77.0" "operator" %}}: Excludes a zone from read traffic while a `vmagent` has a non-empty persistent queue for it, because the zone may serve stale data. The operator checks the queues in the background, so the zone is excluded without waiting for the next reconciliation. At least one zone always stays readable. If the queues of a zone can't be checked, its state doesn't change: a zone that is not excluded stays readable, and an excluded zone stays excluded until the checks succeed again. Writes are not affected.
+    *   `enabled`: Turns the exclusion on. Disabled by default.
+    *   `checkInterval`: Interval between checks of the persistent queues. Default is `10s`.
+    *   `thresholdBytes`: A queue larger than this size marks the zone as stale. Default is `0`.
+    *   `recoveryChecks`: Number of consecutive checks with a queue not above `thresholdBytes` required to return the zone to read traffic. Default is `3`.
 
 ### `VMDistributedZone`
 

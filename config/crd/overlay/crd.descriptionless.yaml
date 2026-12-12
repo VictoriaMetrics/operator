@@ -6268,6 +6268,21 @@ spec:
                     type: string
                   remoteWrite:
                     x-kubernetes-preserve-unknown-fields: true
+                  staleZoneExclusion:
+                    properties:
+                      checkInterval:
+                        type: string
+                      enabled:
+                        type: boolean
+                      recoveryChecks:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      thresholdBytes:
+                        format: int64
+                        minimum: 0
+                        type: integer
+                    type: object
                   updatePause:
                     type: string
                   vlagent:
@@ -28330,6 +28345,21 @@ spec:
                     type: string
                   remoteWrite:
                     x-kubernetes-preserve-unknown-fields: true
+                  staleZoneExclusion:
+                    properties:
+                      checkInterval:
+                        type: string
+                      enabled:
+                        type: boolean
+                      recoveryChecks:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      thresholdBytes:
+                        format: int64
+                        minimum: 0
+                        type: integer
+                    type: object
                   updatePause:
                     type: string
                   vmagent:

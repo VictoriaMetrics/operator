@@ -12486,6 +12486,35 @@ spec:
                     description: RemoteWrite defines VLAgent remote write settings
                       for given zone
                     x-kubernetes-preserve-unknown-fields: true
+                  staleZoneExclusion:
+                    description: |-
+                      StaleZoneExclusion excludes zones with a persistent queue of agents above thresholdBytes from read traffic
+                      until the queue stays at or below it for recoveryChecks consecutive checks.
+                      At least one zone always stays readable.
+                    properties:
+                      checkInterval:
+                        description: |-
+                          CheckInterval is the interval between checks of agents persistent queues.
+                          Defaults to 10s when not set.
+                        type: string
+                      enabled:
+                        description: Enabled turns on exclusion of stale zones from
+                          read traffic.
+                        type: boolean
+                      recoveryChecks:
+                        description: |-
+                          RecoveryChecks is the number of consecutive checks with a queue not above ThresholdBytes
+                          required to return the zone to read traffic. Defaults to 3 when not set.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      thresholdBytes:
+                        description: ThresholdBytes is the size of the persistent
+                          queue above which the zone is considered stale.
+                        format: int64
+                        minimum: 0
+                        type: integer
+                    type: object
                   updatePause:
                     description: UpdatePause is the time the operator should wait
                       between zone updates to ensure a smooth transition.
@@ -56278,6 +56307,35 @@ spec:
                     description: RemoteWrite defines VMAgent remote write settings
                       for given zone
                     x-kubernetes-preserve-unknown-fields: true
+                  staleZoneExclusion:
+                    description: |-
+                      StaleZoneExclusion excludes zones with a persistent queue of agents above thresholdBytes from read traffic
+                      until the queue stays at or below it for recoveryChecks consecutive checks.
+                      At least one zone always stays readable.
+                    properties:
+                      checkInterval:
+                        description: |-
+                          CheckInterval is the interval between checks of agents persistent queues.
+                          Defaults to 10s when not set.
+                        type: string
+                      enabled:
+                        description: Enabled turns on exclusion of stale zones from
+                          read traffic.
+                        type: boolean
+                      recoveryChecks:
+                        description: |-
+                          RecoveryChecks is the number of consecutive checks with a queue not above ThresholdBytes
+                          required to return the zone to read traffic. Defaults to 3 when not set.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      thresholdBytes:
+                        description: ThresholdBytes is the size of the persistent
+                          queue above which the zone is considered stale.
+                        format: int64
+                        minimum: 0
+                        type: integer
+                    type: object
                   updatePause:
                     description: UpdatePause is the time the operator should wait
                       between zone updates to ensure a smooth transition.

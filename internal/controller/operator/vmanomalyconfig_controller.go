@@ -121,6 +121,8 @@ func (r *VMAnomalyConfigReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			}
 		}
 
+		// listed objects have no defaults, while the config depends on the image tag and ports
+		r.Client.Scheme().Default(item)
 		if err := vmanomaly.CreateOrUpdateConfig(ctx, r, item, &instance); err != nil {
 			l.Error(err, "failed to update vmanomaly config")
 		}

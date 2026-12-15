@@ -36,16 +36,19 @@ kind create cluster --name=istio;
 
 Install Istio:
 ```sh
-curl -L https://istio.io/downloadIstio | ISTIO_VERSION=1.26.0 sh -;
-./istio-1.26.0/bin/istioctl install -f ./istio-1.26.0/samples/bookinfo/demo-profile-no-gateways.yaml -y;
+curl -L https://istio.io/downloadIstio | ISTIO_VERSION=1.32.1 sh -;
+./istio-1.32.1/bin/istioctl install --set profile=minimal -y;
 
 # Output:
 # ...
-# ✔ Istio core installed ⛵️                                                                                                                                                                                           
-# ✔ Istiod installed 🧠                                                                                                                                                                                               
-# ✔ Installation complete  
+# ✔ Istio core installed ⛵️
+# ✔ Istiod installed 🧠
+# ✔ Installation complete
 ```
-These commands download and install Istio service mesh with a basic demo profile configuration.
+These commands download and install Istio service mesh with the `minimal` profile, which deploys only `istiod` and no gateways.
+
+On OpenShift, install the [OpenShift Service Mesh](https://docs.redhat.com/en/documentation/red_hat_openshift_service_mesh/latest/html-single/installing/index) operator instead
+and create `Istio` and `IstioCNI` resources.
 
 Now, install:
 - VictoriaMetrics [operator](https://docs.victoriametrics.com/operator/quick-start/#operator)

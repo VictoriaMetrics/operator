@@ -603,9 +603,7 @@ kubectl -n vm apply -f istio-proxies-scrape.yaml;
 
 See [official Istio samples for Prometheus operator](https://github.com/istio/istio/blob/master/samples/addons/extras/prometheus-operator.yaml) and [secure version](https://github.com/istio/istio/blob/master/samples/addons/extras/prometheus-secure-metrics.yaml) for more details.
 
-Both objects live in the `vm` namespace, so `VMAgent` must select this namespace.
-`namespaceSelector` makes them reach other namespaces.
-With default `selectAllByDefault: true` on `VMAgent` there is nothing more to configure.
+The Quick Start sets `spec.selectAllByDefault: true` on `VMAgent`, so no additional configuration is needed. If you restrict which namespaces VMAgent searches, make sure that both `podScrapeNamespaceSelector` and `serviceScrapeNamespaceSelector` match the vm namespace.
 If you limit `VMAgent` with `podScrapeNamespaceSelector` and `serviceScrapeNamespaceSelector`, include `vm` there.
 
 Once the targets are up, [Istio standard metrics](https://istio.io/latest/docs/reference/config/metrics/) such as `istio_requests_total`,

@@ -254,6 +254,26 @@ func Test_addClusterPeerName(t *testing.T) {
 		replicaCount: ptr.To[int32](2),
 	})
 
+	// bare digest: the version is unknown, and an older one would fail to start with the flag
+	f(opts{
+		tag:          "sha256:" + strings.Repeat("a", 64),
+		replicaCount: ptr.To[int32](2),
+	})
+
+	// digest pinned with a supported version tag
+	f(opts{
+		tag:          "v0.30.0@sha256:" + strings.Repeat("a", 64),
+		replicaCount: ptr.To[int32](2),
+		want:         []string{"--cluster.peer-name=$(POD_NAME)"},
+		wantEnv:      true,
+	})
+
+	// digest pinned with an unsupported version tag
+	f(opts{
+		tag:          "v0.29.0@sha256:" + strings.Repeat("a", 64),
+		replicaCount: ptr.To[int32](2),
+	})
+
 	// single replica: gossip is disabled
 	f(opts{
 		tag:          "v0.35.0",

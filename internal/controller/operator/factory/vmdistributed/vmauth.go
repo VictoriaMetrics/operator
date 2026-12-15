@@ -42,19 +42,9 @@ func buildVMAuthLB(cr *vmv1alpha1.VMDistributed, zs *zones, excludeIds ...int) *
 		},
 		Spec: *cr.Spec.VMAuth.Spec.DeepCopy(),
 	}
-	writeExcludeIds := slices.Clone(excludeIds)
-	readExcludeIds := slices.Clone(excludeIds)
-	for i, mode := range zs.trafficModes {
-		switch mode {
-		case vmv1alpha1.VMDistributedTrafficModeReadOnly:
-			writeExcludeIds = append(writeExcludeIds, i)
-		case vmv1alpha1.VMDistributedTrafficModeWriteOnly:
-			readExcludeIds = append(readExcludeIds, i)
-		case vmv1alpha1.VMDistributedTrafficModeMaintenance:
-			writeExcludeIds = append(writeExcludeIds, i)
-			readExcludeIds = append(readExcludeIds, i)
-		}
-	}
+	trafficWrite, trafficRead := podutil.TrafficExcludes(zs.trafficModes)
+	writeExcludeIds := append(slices.Clone(excludeIds), trafficWrite...)
+	readExcludeIds := append(slices.Clone(excludeIds), trafficRead...)
 
 	owner := cr.AsOwner()
 	var kind string

@@ -86,7 +86,7 @@ func addVMDistributedDefaults(objI any) {
 	for i := range cr.Spec.Zones {
 		z := &cr.Spec.Zones[i]
 		if len(z.TrafficMode) == 0 {
-			z.TrafficMode = vmv1alpha1.VMDistributedTrafficModeReadWrite
+			z.TrafficMode = vmv1alpha1.DistributedTrafficModeReadWrite
 		}
 	}
 	if cr.Spec.License.IsProvided() {
@@ -136,7 +136,7 @@ func addVLDistributedDefaults(objI any) {
 	for i := range cr.Spec.Zones {
 		z := &cr.Spec.Zones[i]
 		if len(z.TrafficMode) == 0 {
-			z.TrafficMode = vmv1alpha1.VLDistributedTrafficModeReadWrite
+			z.TrafficMode = vmv1alpha1.DistributedTrafficModeReadWrite
 		}
 	}
 	if cr.Spec.License.IsProvided() {

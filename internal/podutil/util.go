@@ -199,11 +199,7 @@ func WaitForEmptyPQ[Agent AgentMetrics](
 				logger.WithContext(ctx).Error(err, "attempt to get metrics failed", "url", addr, "agent", agentName)
 				return false, nil
 			}
-			vs, ok := metricValues[opts.MetricName]
-			if !ok {
-				return false, nil
-			}
-			for labelVal, v := range vs {
+			for labelVal, v := range metricValues[opts.MetricName] {
 				if !opts.MatchesBackend(labelVal, backendURL) {
 					continue
 				}

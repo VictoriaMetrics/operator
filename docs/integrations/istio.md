@@ -475,4 +475,75 @@ Skip this step if `waitForConfigReload` is disabled.
 
 Pod probes keep working, because Istio rewrites them to go through the sidecar agent.
 
-<!-- TODO: ## Scrape Istio metrics -->
+## Scrape Istio metrics
+
+Istio exposes metrics from two places: the control plane (`istiod`) and the `istio-proxy` sidecar of every mesh pod.
+Both endpoints are plain text, so `VMAgent` scrapes them the same way in `PERMISSIVE` and `STRICT` mode.
+
+Here is an example of `VMServiceScrape` for `istiod`:
+
+```sh
+cat <<'EOF' > istiod-scrape.yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: istiod
+  namespace: vm
+spec:
+  namespaceSelector:
+    matchNames:
+      - istio-system
+  selector:
+    matchLabels:
+      istio: pilot
+  endpoints:
+    - port: http-monitoring
+EOF
+
+kubectl -n vm apply -f istiod-scrape.yaml;
+
+# Output:
+# vmservicescrape.operator.victoriametrics.com/istiod created
+```
+
+Scrape the sidecars with a `VMPodScrape`. Every `istio-proxy` container declares the `http-envoy-prom` port (`15090`):
+
+```sh
+cat <<'EOF' > istio-proxies-scrape.yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: istio-proxies
+  namespace: vm
+spec:
+  namespaceSelector:
+    any: true
+  selector:
+    matchExpressions:
+      - key: istio-prometheus-ignore
+        operator: DoesNotExist
+  podMetricsEndpoints:
+    - port: http-envoy-prom
+      path: /stats/prometheus
+EOF
+
+kubectl -n vm apply -f istio-proxies-scrape.yaml;
+
+# Output:
+# vmpodscrape.operator.victoriametrics.com/istio-proxies created
+```
+
+See [official Istio samples for Prometheus operator](https://github.com/istio/istio/blob/master/samples/addons/extras/prometheus-operator.yaml) and [secure version](https://github.com/istio/istio/blob/master/samples/addons/extras/prometheus-secure-metrics.yaml) for more details.
+
+Both objects live in the `vm` namespace, so `VMAgent` must select this namespace.
+`namespaceSelector` makes them reach other namespaces.
+With default `selectAllByDefault: true` on `VMAgent` there is nothing more to configure.
+If you limit `VMAgent` with `podScrapeNamespaceSelector` and `serviceScrapeNamespaceSelector`, include `vm` there.
+
+Once the targets are up, [Istio standard metrics](https://istio.io/latest/docs/reference/config/metrics/) such as `istio_requests_total`,
+`istio_request_duration_milliseconds_bucket`, `istio_tcp_sent_bytes_total`, `envoy_*` proxy statistics 
+and the `pilot_*` control plane metrics would be available.
+
+Each sidecar adds hundreds of series (`istio_requests_total` alone has one series per source, destination and response code),
+so scrape only the namespaces you need if cardinality matters.
+To skip a single pod, label it with `istio-prometheus-ignore`.

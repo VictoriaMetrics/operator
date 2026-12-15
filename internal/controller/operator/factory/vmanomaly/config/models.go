@@ -3,8 +3,11 @@ package config
 import (
 	"fmt"
 	"math"
+	"sort"
+	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"gopkg.in/yaml.v2"
 )
 
@@ -279,6 +282,92 @@ func (p *autoTunedOptimizationParams) validate() error {
 	return nil
 }
 
+// removedModelsVersion is the first vmanomaly release without the Holt-Winters and Isolation Forest models.
+// see https://docs.victoriametrics.com/anomaly-detection/components/models/#removed-models
+var removedModelsVersion = semver.MustParse("v1.34.0")
+
+// isRemovedModel reports whether m is kept only for vmanomaly images older than removedModelsVersion.
+func isRemovedModel(m anomalyModel) bool {
+	switch m.(type) {
+	case *holtWintersModel, *isolationForestModel, *isolationForestMultivariateModel:
+		return true
+	}
+	return false
+}
+
+// checkRemovedModels rejects models that the vmanomaly image no longer supports, so reconciliation stops
+// before the rollout instead of leaving pods crash-looping on a config they cannot load.
+// Tags that cannot be parsed as a version, such as `latest`, are left to vmanomaly itself.
+func checkRemovedModels(models map[string]*model, imageTag string) error {
+	release, tag, ok := imageRelease(imageTag)
+	if !ok || release.LessThan(removedModelsVersion) {
+		return nil
+	}
+	var used []string
+	for name, m := range models {
+		if m == nil || m.anomalyModel == nil {
+			continue
+		}
+		if isRemovedModel(m.anomalyModel) {
+			used = append(used, fmt.Sprintf("models.%s.class", name))
+		}
+		if at, ok := m.anomalyModel.(*autoTunedModel); ok {
+			var target model
+			if target.init(at.TunedClassName) == nil && isRemovedModel(target.anomalyModel) {
+				used = append(used, fmt.Sprintf("models.%s.tuned_class_name", name))
+			}
+		}
+	}
+	if len(used) == 0 {
+		return nil
+	}
+	sort.Strings(used)
+	return fmt.Errorf("vmanomaly %s does not support the Holt-Winters and Isolation Forest models used in %s, removed in %s; "+
+		"migrate them (see https://docs.victoriametrics.com/anomaly-detection/components/models/#removed-models) or use an image older than %s",
+		tag, strings.Join(used, ", "), removedModelsVersion.Original(), removedModelsVersion.Original())
+}
+
+// imageRelease returns the major.minor.patch release of a vmanomaly image tag and the tag without a digest.
+// Suffixes such as -dhi or -enterprise parse as pre-releases, which order before the release,
+// so they are dropped. ok is false for tags that cannot be parsed as a version, such as `latest`.
+func imageRelease(imageTag string) (release *semver.Version, tag string, ok bool) {
+	tag, _, _ = strings.Cut(imageTag, "@")
+	v, err := semver.NewVersion(tag)
+	if err != nil {
+		return nil, tag, false
+	}
+	return semver.New(v.Major(), v.Minor(), v.Patch(), "", ""), tag, true
+}
+
+// stdPeriodListVersion is the first vmanomaly release that accepts several STD periods.
+var stdPeriodListVersion = semver.MustParse("v1.34.0")
+
+// checkStdPeriods rejects STD models with several periods for images that accept a single integer only,
+// so reconciliation stops before the rollout instead of leaving pods crash-looping.
+// Tags that cannot be parsed as a version are left to vmanomaly itself.
+func checkStdPeriods(models map[string]*model, imageTag string) error {
+	release, tag, ok := imageRelease(imageTag)
+	if !ok || !release.LessThan(stdPeriodListVersion) {
+		return nil
+	}
+	var used []string
+	for name, m := range models {
+		if m == nil {
+			continue
+		}
+		if std, isStd := m.anomalyModel.(*stdModel); isStd && len(std.Period) > 1 {
+			used = append(used, fmt.Sprintf("models.%s.period", name))
+		}
+	}
+	if len(used) == 0 {
+		return nil
+	}
+	sort.Strings(used)
+	return fmt.Errorf("vmanomaly %s accepts a single STD period, but %s lists several; use an image %s or newer",
+		tag, strings.Join(used, ", "), stdPeriodListVersion.Original())
+}
+
+// holtWintersModel is removed in vmanomaly v1.34.0 and kept for older images.
 type holtWintersModel struct {
 	commonModelParams `yaml:",inline"`
 	Frequency         *duration     `yaml:"frequency,omitempty"`
@@ -291,6 +380,7 @@ func (m *holtWintersModel) validate() error {
 	return nil
 }
 
+// isolationForestModel is removed in vmanomaly v1.34.0 and kept for older images.
 type isolationForestModel struct {
 	commonModelParams `yaml:",inline"`
 	// Contamination is a float (e.g. 0.01) or the string "auto"; vmanomaly accepts both.
@@ -303,6 +393,7 @@ func (m *isolationForestModel) validate() error {
 	return nil
 }
 
+// isolationForestMultivariateModel is removed in vmanomaly v1.34.0 and kept for older images.
 type isolationForestMultivariateModel struct {
 	commonModelParams `yaml:",inline"`
 	// Contamination is a float (e.g. 0.01) or the string "auto"; vmanomaly accepts both.
@@ -424,13 +515,76 @@ func (m *rollingQuantileModel) validate() error {
 
 type stdModel struct {
 	commonModelParams `yaml:",inline"`
-	Threshold         float64 `yaml:"z_threshold,omitempty"`
-	Period            int     `yaml:"period,omitempty"`
-	MinSamplesSeen    *int    `yaml:"min_n_samples_seen,omitempty"`
+	Threshold         float64   `yaml:"z_threshold,omitempty"`
+	Period            stdPeriod `yaml:"period,omitempty"`
+	// SeasonalSmoothing is supported since vmanomaly v1.34.0; older images ignore it.
+	SeasonalSmoothing *float64 `yaml:"seasonal_smoothing,omitempty"`
+	MinSamplesSeen    *int     `yaml:"min_n_samples_seen,omitempty"`
 }
 
+// minStdLayerPeriod is the smallest additional STD period vmanomaly accepts: every period except
+// the smallest adds a seasonal layer, which needs at least this many samples per cycle.
+const minStdLayerPeriod = 7
+
 func (m *stdModel) validate() error {
+	if m.Period != nil && len(m.Period) == 0 {
+		return fmt.Errorf("period must be an integer or a non-empty list of integers")
+	}
+	seen := make(map[int]struct{}, len(m.Period))
+	smallest := 0
+	for _, p := range m.Period {
+		if p < 1 {
+			return fmt.Errorf("period must contain positive integers, got %v", []int(m.Period))
+		}
+		if _, ok := seen[p]; ok {
+			return fmt.Errorf("period values must be distinct, got %v", []int(m.Period))
+		}
+		seen[p] = struct{}{}
+		if smallest == 0 || p < smallest {
+			smallest = p
+		}
+	}
+	for _, p := range m.Period {
+		if p != smallest && p < minStdLayerPeriod {
+			return fmt.Errorf("additional periods must be at least %d, got %v", minStdLayerPeriod, []int(m.Period))
+		}
+	}
+	if s := m.SeasonalSmoothing; s != nil && !(*s > 0 && *s <= 1) {
+		return fmt.Errorf("seasonal_smoothing must be in (0, 1], got %v", *s)
+	}
 	return nil
+}
+
+// stdPeriod is the STD seasonal period in samples: an integer or, since vmanomaly v1.34.0, a list of integers.
+// A single period is rendered as an integer, which every vmanomaly version accepts.
+type stdPeriod []int
+
+var (
+	_ yaml.Marshaler   = stdPeriod(nil)
+	_ yaml.Unmarshaler = (*stdPeriod)(nil)
+)
+
+// UnmarshalYAML implements yaml.Unmarshaler interface
+func (p *stdPeriod) UnmarshalYAML(unmarshal func(any) error) error {
+	var single int
+	if err := unmarshal(&single); err == nil {
+		*p = stdPeriod{single}
+		return nil
+	}
+	var list []int
+	if err := unmarshal(&list); err != nil {
+		return fmt.Errorf("period must be an integer or a list of integers: %w", err)
+	}
+	*p = list
+	return nil
+}
+
+// MarshalYAML implements yaml.Marshaler interface
+func (p stdPeriod) MarshalYAML() (any, error) {
+	if len(p) == 1 {
+		return p[0], nil
+	}
+	return []int(p), nil
 }
 
 type temporalEnvelopeModel struct {

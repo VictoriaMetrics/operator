@@ -332,6 +332,14 @@ type VMAnomalyServerSpec struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	MaxConcurrentTasks int `json:"maxConcurrentTasks,omitempty" yaml:"max_concurrent_tasks,omitempty"`
+	// MaxTaskResultsBytes defines the total size of results kept by finished anomaly detection tasks (UI and API),
+	// as bytes or a size with a suffix such as 512MiB. When exceeded, the oldest results expire first and must be
+	// recomputed. It is a retention target, not a memory limit: the newest result is always kept.
+	// vmanomaly defaults to 1GiB. Supported since vmanomaly v1.34.0; older versions ignore it.
+	// +optional
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:pruning:PreserveUnknownFields
+	MaxTaskResultsBytes *vmv1beta1.BytesString `json:"maxTaskResultsBytes,omitempty" yaml:"max_task_results_bytes,omitempty"`
 	// UIDefaultState defines default query state for anomaly UI
 	// +optional
 	UIDefaultState string `json:"uiDefaultState,omitempty" yaml:"ui_default_state,omitempty"`

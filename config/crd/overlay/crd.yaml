@@ -40365,6 +40365,13 @@ spec:
                       anomaly detection tasks
                     minimum: 1
                     type: integer
+                  maxTaskResultsBytes:
+                    description: |-
+                      MaxTaskResultsBytes defines the total size of results kept by finished anomaly detection tasks (UI and API),
+                      as bytes or a size with a suffix such as 512MiB. When exceeded, the oldest results expire first and must be
+                      recomputed. It is a retention target, not a memory limit: the newest result is always kept.
+                      vmanomaly defaults to 1GiB. Supported since vmanomaly v1.34.0; older versions ignore it.
+                    x-kubernetes-preserve-unknown-fields: true
                   pathPrefix:
                     description: |-
                       PathPrefix defines optional URL path prefix for all HTTP routes

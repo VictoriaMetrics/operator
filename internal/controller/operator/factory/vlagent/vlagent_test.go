@@ -1223,7 +1223,7 @@ serviceaccountname: vlagent-agent
 		Spec: vmv1.VLAgentSpec{
 			CommonAppsParams: vmv1beta1.CommonAppsParams{
 				Image: vmv1beta1.Image{
-					Tag: "v1.55.0",
+					Tag: "v1.56.0",
 				},
 				UseDefaultResources: ptr.To(false),
 				Port:                "9425",
@@ -1249,7 +1249,7 @@ serviceaccountname: vlagent-agent
 	}, []runtime.Object{}, `
 containers:
   - name: vlagent
-    image: victoriametrics/vlagent:v1.55.0
+    image: victoriametrics/vlagent:v1.56.0
     args:
       - -httpListenAddr=:9425
       - -kubernetesCollector
@@ -1322,7 +1322,7 @@ volumes:
 		Spec: vmv1.VLAgentSpec{
 			CommonAppsParams: vmv1beta1.CommonAppsParams{
 				Image: vmv1beta1.Image{
-					Tag: "v1.55.0",
+					Tag: "v1.56.0",
 				},
 				UseDefaultResources: ptr.To(false),
 				Port:                "9425",
@@ -1349,7 +1349,7 @@ volumes:
 	}, []runtime.Object{}, `
 containers:
   - name: vlagent
-    image: victoriametrics/vlagent:v1.55.0
+    image: victoriametrics/vlagent:v1.56.0
     args:
       - -httpListenAddr=:9425
       - -kubernetesCollector

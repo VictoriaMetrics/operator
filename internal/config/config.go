@@ -44,7 +44,7 @@ var (
 		// renovate: datasource=github-releases depName=VictoriaMetrics/VictoriaMetrics
 		"VM_METRICS_VERSION": "v1.158.0",
 		// renovate: datasource=github-releases depName=VictoriaMetrics/VictoriaLogs
-		"VM_LOGS_VERSION": "v1.55.0",
+		"VM_LOGS_VERSION": "v1.56.0",
 		// renovate: datasource=docker depName=victoriametrics/vmanomaly
 		"VM_ANOMALY_VERSION": "v1.33.2-dhi",
 		// renovate: datasource=github-releases depName=VictoriaMetrics/VictoriaTraces

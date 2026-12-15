@@ -394,5 +394,85 @@ Restart `vminsert` and `vmselect` pods after the change, so they drop already po
 
 With older operator versions, also set `appProtocol: tcp` on the optional `clusterNativeListenPort` of `vminsert` or `vmselect` using `serviceSpec`.
 
-<!-- TODO: ## Strict policy -->
+## Strict policy
+
+With `STRICT` mode in every namespace (including the one with VictoriaMetrics components), sidecars reject all plain-text traffic.
+Traffic that goes through Kubernetes Services (`remoteWrite`, queries, `vmstorage` ports, `vmalertmanager` gossip) is already encrypted by the sidecars and keeps working.
+Two things send plain-text requests directly to pod IPs and break:
+
+1. Scrapes of operator-managed components by `VMAgent`.
+1. Operator requests to the `config-reloader` port, when `waitForConfigReload` is enabled on `VMAuth`.
+
+Set `STRICT` mode for the whole mesh and remove the `PERMISSIVE` override from the [previous section](#partially-strict-policy):
+
+```sh
+kubectl -n vm delete peerauthentication demo;
+```
+
+Give `VMAgent` Istio certificates by applying the `VMAgent` patch from the [previous section](#partially-strict-policy).
+
+Without more changes, every scrape of a pod in `STRICT` mode fails with `503`.
+The operator generates a plain `http` scrape for each component,
+so set `scheme` and `tlsConfig` for it via `serviceScrapeSpec.endpoints`, otherwise every scrape would fail with `503` error in `STRICT` mode.
+The operator keeps endpoints defined by the user (matched by `port` name) and fills in only the missing `path`.
+The `config-reloader` sidecar is scraped by `targetPort: reloader-http`, so it needs its own endpoint.
+
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAuth
+metadata:
+  name: demo
+  namespace: vm
+spec:
+  serviceScrapeSpec:
+    endpoints:
+      - port: http
+        scheme: https
+        tlsConfig:
+          caFile: /etc/istio-certs/root-cert.pem
+          certFile: /etc/istio-certs/cert-chain.pem
+          keyFile: /etc/istio-certs/key.pem
+          insecureSkipVerify: true
+      - targetPort: reloader-http
+        path: /metrics
+        scheme: https
+        tlsConfig:
+          caFile: /etc/istio-certs/root-cert.pem
+          certFile: /etc/istio-certs/cert-chain.pem
+          keyFile: /etc/istio-certs/key.pem
+          insecureSkipVerify: true
+```
+
+Apply the same `endpoints` to every component that runs in a `STRICT` namespace.
+Only the `http` endpoint is needed for components without `config-reloader`.
+`VMSingle` runs `config-reloader` only if `ingestOnlyMode: false`, or relabeling or stream aggregation rules are set.
+
+To use `waitForConfigReload` the operator must reach the `config-reloader` port `8435`.
+The operator usually runs outside the mesh, so allow plain-text traffic on this port only:
+
+```sh
+cat <<'EOF' | kubectl apply -f -
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: vmauth-reloader
+  namespace: vm
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vmauth
+  mtls:
+    mode: STRICT
+  portLevelMtls:
+    8435:
+      mode: PERMISSIVE
+EOF
+```
+
+Without it the operator fails with `timed out waiting for vm/demo to reload config`.
+`VMAgent` still scrapes this port over mTLS, because a `PERMISSIVE` port accepts both.
+Skip this step if `waitForConfigReload` is disabled.
+
+Pod probes keep working, because Istio rewrites them to go through the sidecar agent.
+
 <!-- TODO: ## Scrape Istio metrics -->

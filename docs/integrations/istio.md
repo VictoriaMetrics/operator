@@ -409,6 +409,54 @@ Restart `vminsert` and `vmselect` pods after the change, so they drop already po
 
 With older operator versions, also set `appProtocol: tcp` on the optional `clusterNativeListenPort` of `vminsert` or `vmselect` using `serviceSpec`.
 
+## VMAuth and headless Services
+
+In sidecar mode, Envoy does not track the endpoints of a headless Service (`clusterIP: None`).
+It connects to the IP address the client has dialed, with no health checking or endpoint updates.
+The operator creates headless Services for `vmselect`, `vmstorage` and the storage and select components of `VLCluster` and `VTCluster`.
+
+`VMAuth` keeps idle keep-alive connections to its sidecar, and the sidecar binds each of them to the IP address it saw at connect time.
+When the backend pod restarts and gets a new IP, a pooled connection can keep pointing at the old one.
+The sidecar answers requests on it with `503 URX,UF` after a `connection_timeout` of about 30 seconds.
+`VMAuth` sees a valid HTTP response and keeps the connection.
+The stuck connection is picked again whenever the other connections are busy.
+As a result, about 1 request per minute fails for several minutes after the restart.
+It recovers only after the connection is idle for longer than `-idleConnTimeout` (50s by default) or after `VMAuth` is restarted.
+
+Route `VMAuth` to a regular `ClusterIP` Service instead. Envoy discovers its endpoints and drops old pods at once.
+Add an additional Service to the component and make the `VMUser` target use it:
+
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMCluster
+metadata:
+  name: demo
+  namespace: vm
+spec:
+  vmselect:
+    serviceSpec:
+      spec:
+        type: ClusterIP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMUser
+metadata:
+  name: demo
+  namespace: vm
+spec:
+  bearerToken: demo
+  targetRefs:
+    - crd:
+        kind: VMCluster/vmselect
+        name: demo
+        namespace: vm
+        useExtraService: true
+      paths: ["/select/0/prometheus/.*"]
+```
+
+The operator creates the `vmselect-demo-additional-service` Service and the `VMUser` points to it.
+`vmselect` pod IP changes no longer cause failed requests.
+
 ## Strict policy
 
 With `STRICT` mode in every namespace (including the one with VictoriaMetrics components), sidecars reject all plain-text traffic.

@@ -168,7 +168,7 @@ kubectl get pods --all-namespaces  -o jsonpath='{range .items[*]}{.metadata.name
 At this point, pods in the `vm` and `default` namespaces have the istio-proxy injected.
 Pods in other namespaces do not.
 
-Let's check `VMAgent` istio-proxy logs to verify that it is scraping metrics from the demo app:
+Let's check `VMAgent` istio-proxy logs to verify that it is scraping metrics from the demo app (make sure access logging is enabled on Istio side):
 ```sh
 DEMO_APP_POD=$(kubectl get pod -n default -l "app.kubernetes.io/name=demo-app" -o jsonpath="{.items[0].metadata.name}");
 DEMO_APP_POD_IP=$(kubectl get pod -n default ${DEMO_APP_POD} -o jsonpath='{.status.podIP}');

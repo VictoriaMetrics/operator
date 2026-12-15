@@ -722,9 +722,19 @@ var clusterPeerNameMinVersion = semver.MustParse("v0.30.0")
 // usesClusterPeerName reports whether --cluster.peer-name is set to the pod name.
 //
 // It's skipped for <2 replicas, since there are no peers to gossip with,
-// and for Alertmanager versions that don't support the flag.
+// and for Alertmanager versions that don't support the flag. A bare digest
+// such as `sha256:<hex>` carries no version, and an older Alertmanager fails
+// to start with the flag, while without it a pod only gets a random peer name,
+// so the flag is skipped for bare digests too.
 func usesClusterPeerName(cr *vmv1beta1.VMAlertmanager) bool {
-	return ptr.Deref(cr.Spec.ReplicaCount, 0) > 1 && alertmanagerAtLeast(cr, clusterPeerNameMinVersion)
+	return ptr.Deref(cr.Spec.ReplicaCount, 0) > 1 && !isBareDigest(cr.Spec.Image.Tag) && alertmanagerAtLeast(cr, clusterPeerNameMinVersion)
+}
+
+// isBareDigest reports whether tag is an image digest without a version tag,
+// such as `sha256:<hex>`. A version tag can't contain ":", while `v0.30.0@sha256:<hex>`
+// keeps its version before the "@".
+func isBareDigest(tag string) bool {
+	return !strings.Contains(tag, "@") && strings.Contains(tag, ":")
 }
 
 // addClusterPeerName sets --cluster.peer-name to the pod name, so each pod

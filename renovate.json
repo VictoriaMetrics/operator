@@ -39,6 +39,12 @@
       "groupName": "controller-runtime"
     }
   ],
+  "customDatasources": {
+    "openshift": {
+      "defaultRegistryUrlTemplate": "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/",
+      "format": "html"
+    }
+  },
   "customManagers": [
     {
       "customType": "regex",

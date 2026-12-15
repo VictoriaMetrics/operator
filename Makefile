@@ -292,6 +292,9 @@ build-installer: manifests generate kustomize ## Generate a consolidated YAML wi
 	$(KUSTOMIZE) build config/base-with-webhook > dist/install-with-webhook.yaml
 	$(KUSTOMIZE) build config/crd/overlay > dist/crd.yaml
 
+# renovate: datasource=custom.openshift depName=OpenShift versioning=semver-coerced extractVersion=^stable-(?<version>\d+\.\d+)/?$
+OPENSHIFT_MAX_VERSION = 5.0
+
 # Generate and validate the OLM bundle
 olm: operator-sdk yq docs
 	$(eval DIGEST = $(shell $(CONTAINER_TOOL) buildx imagetools inspect $(REGISTRY)/$(ORG)/$(REPO):$(TAG)-ubi --format "{{print .Manifest.Digest}}"))
@@ -305,7 +308,7 @@ olm: operator-sdk yq docs
 	$(OPERATOR_SDK) bundle validate ./bundle/$(VERSION)
 	$(YQ) -i '.metadata.annotations.containerImage = "$(REGISTRY)/$(ORG)/$(REPO)@$(DIGEST)" | .spec.install.spec.deployments[0].spec.template.containers[0].image = "$(REGISTRY)/$(ORG)/$(REPO)@$(DIGEST)" | .spec.install.spec.deployments[0].spec.template.spec.containers[0].image = "$(REGISTRY)/$(ORG)/$(REPO)@$(DIGEST)"' \
 		bundle/$(VERSION)/manifests/victoriametrics-operator.clusterserviceversion.yaml
-	$(YQ) -i '.annotations."com.redhat.openshift.versions" = "v4.12-v4.22"' \
+	$(YQ) -i '.annotations."com.redhat.openshift.versions" = "v4.12-v$(OPENSHIFT_MAX_VERSION)"' \
 		bundle/$(VERSION)/metadata/annotations.yaml
 	$(YQ) -i '.spec.relatedImages = [{"name": "victoriametrics-operator", "image": "$(REGISTRY)/$(ORG)/$(REPO)@$(DIGEST)"}]' \
 		bundle/$(VERSION)/manifests/victoriametrics-operator.clusterserviceversion.yaml

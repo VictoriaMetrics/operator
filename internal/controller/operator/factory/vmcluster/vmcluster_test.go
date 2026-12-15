@@ -919,11 +919,13 @@ spec:
             intval: 8482
         - name: vminsert
           protocol: TCP
+          appprotocol: tcp
           port: 8400
           targetport:
             intval: 8400
         - name: vmselect
           protocol: TCP
+          appprotocol: tcp
           port: 8401
           targetport:
             intval: 8401
@@ -991,11 +993,13 @@ spec:
             intval: 8482
         - name: vminsert
           protocol: TCP
+          appprotocol: tcp
           port: 8400
           targetport:
             intval: 8400
         - name: vmselect
           protocol: TCP
+          appprotocol: tcp
           port: 8401
           targetport:
             intval: 8401
@@ -1082,11 +1086,13 @@ spec:
             intval: 8482
         - name: vminsert
           protocol: TCP
+          appprotocol: tcp
           port: 8400
           targetport:
             intval: 8400
         - name: vmselect
           protocol: TCP
+          appprotocol: tcp
           port: 8401
           targetport:
             intval: 8401
@@ -1133,6 +1139,7 @@ spec:
             intval: 8352
         - name: clusternative
           protocol: TCP
+          appprotocol: tcp
           port: 8477
           targetport:
             intval: 8477
@@ -1171,6 +1178,7 @@ spec:
             intval: 8352
         - name: clusternative
           protocol: TCP
+          appprotocol: tcp
           port: 8477
           targetport:
             intval: 8477
@@ -1208,11 +1216,13 @@ spec:
             intval: 8482
         - name: vminsert
           protocol: TCP
+          appprotocol: tcp
           port: 8400
           targetport:
             intval: 8400
         - name: vmselect
           protocol: TCP
+          appprotocol: tcp
           port: 8401
           targetport:
             intval: 8401
@@ -1319,6 +1329,7 @@ spec:
             intval: 8087
         - name: clusternative
           protocol: TCP
+          appprotocol: tcp
           port: 8055
           targetport:
             intval: 8055
@@ -1404,6 +1415,7 @@ spec:
             intval: 8087
         - name: clusternative
           protocol: TCP
+          appprotocol: tcp
           port: 8055
           targetport:
             intval: 8055
@@ -1559,6 +1571,7 @@ spec:
             intval: 8087
         - name: clusternative
           protocol: TCP
+          appprotocol: tcp
           port: 8055
           targetport:
             intval: 8055
@@ -1603,6 +1616,7 @@ spec:
             intval: 8087
         - name: clusternative
           protocol: TCP
+          appprotocol: tcp
           port: 8055
           targetport:
             intval: 8055
@@ -1724,6 +1738,7 @@ spec:
             intval: 8087
         - name: clusternative
           protocol: TCP
+          appprotocol: tcp
           port: 8055
           targetport:
             intval: 8055
@@ -1770,6 +1785,7 @@ spec:
             intval: 8087
         - name: clusternative
           protocol: TCP
+          appprotocol: tcp
           port: 8055
           targetport:
             intval: 8055

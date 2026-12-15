@@ -329,5 +329,67 @@ Remote writes use mTLS, since `VMAgent` sends data to the `vmsingle` service.
 Be sure to update all VMServiceScrape resources that target pods running in `STRICT` mode.
 [Be sure not to use tlsConfig](https://istio.io/latest/docs/ops/integrations/prometheus/#tls-settings) for resources that run in `PERMISSIVE` mode.
 
+**Note**: Do not enable VictoriaMetrics component TLS (`-tls`, `-cluster.tls`, etc.) on ports that already use Istio mTLS.
+The traffic would be encrypted twice: the sidecar can't read the inner TLS stream, so HTTP metrics and routing are lost, and certificates must be managed in two places.
+Let the sidecar encrypt the traffic and keep the application ports plain.
+If you must keep application-level TLS on a port, set `appProtocol: https` (or `tcp`) on it with `serviceSpec`,
+so the sidecar doesn't try to parse the encrypted stream as HTTP.
+
+## VMCluster
+
+`vminsert` and `vmselect` talk to `vmstorage` over a binary RPC protocol on ports `8400` and `8401`.
+If a Service port has no `appProtocol` and its name doesn't follow the [Istio naming scheme](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/),
+the sidecar [detects the protocol automatically](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/#automatic-protocol-selection).
+This detection can stall these connections, because the server waits for the client hello.
+`vmselect` and `vminsert` then fail sporadically with errors like:
+
+```
+503: error occured during search: cannot fetch query results from vmstorage nodes: cannot perform search on vmstorage vmstorage-demo-0.vmstorage-demo.vm:8401:
+cannot obtain connection from a pool: cannot perform "vmselect" handshake with server "vmstorage-demo-0.vmstorage-demo.vm:8401":
+cannot read success response after sending hello: cannot read message with size 2: read tcp4 10.244.2.4:56728->10.244.1.4:8401: i/o timeout; read only 0 bytes
+```
+
+```
+cannot dial storageNode "vmstorage-demo-0.vmstorage-demo.vm:8400": handshake error: cannot read success response after sending hello: ... i/o timeout; read only 0 bytes
+```
+
+The operator sets `appProtocol: tcp` on the `vminsert` and `vmselect` ports of the `vmstorage` Service by default, as well as on the `clusternative` ports of `vminsert` and `vmselect`. Other ports are left unchanged as they are not relying on protocol detection.
+
+Custom appProtocols can be set using `serviceSpec`:
+
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMCluster
+metadata:
+  name: demo
+  namespace: vm
+spec:
+  vmstorage:
+    serviceSpec:
+      useAsDefault: true
+      spec:
+        clusterIP: None
+        publishNotReadyAddresses: true
+        ports:
+          - name: http
+            port: 8482
+            targetPort: 8482
+            protocol: TCP
+          - name: vminsert
+            port: 8400
+            targetPort: 8400
+            protocol: TCP
+            appProtocol: tcp
+          - name: vmselect
+            port: 8401
+            targetPort: 8401
+            protocol: TCP
+            appProtocol: tcp
+```
+
+Restart `vminsert` and `vmselect` pods after the change, so they drop already pooled broken connections.
+
+With older operator versions, also set `appProtocol: tcp` on the optional `clusterNativeListenPort` of `vminsert` or `vmselect` using `serviceSpec`.
+
 <!-- TODO: ## Strict policy -->
 <!-- TODO: ## Scrape Istio metrics -->

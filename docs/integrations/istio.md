@@ -447,6 +447,11 @@ Apply the same `endpoints` to every component that runs in a `STRICT` namespace.
 Only the `http` endpoint is needed for components without `config-reloader`.
 `VMSingle` runs `config-reloader` only if `ingestOnlyMode: false`, or relabeling or stream aggregation rules are set.
 
+The operator also adds its own plain-text `config-reloader` endpoint to the scrape, and it does not merge it with the endpoint from `serviceScrapeSpec`.
+This endpoint stays down in `STRICT` mode, with a `503` error.
+Exclude the jobs ending with `-reloader-http` from `up == 0` alerts.
+The `config-reloader` metrics are still collected through the endpoint you defined.
+
 To use `waitForConfigReload` the operator must reach the `config-reloader` port `8435`.
 The operator usually runs outside the mesh, so allow plain-text traffic on this port only:
 

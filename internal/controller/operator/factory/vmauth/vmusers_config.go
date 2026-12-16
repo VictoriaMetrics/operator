@@ -235,9 +235,14 @@ func (pos *parsedObjects) addAuthCredentialsBuildSecrets(ac *build.AssetsCache) 
 				}
 				needToCreateSecrets = append(needToCreateSecrets, userSecret)
 
-			} else if injectAuthSettings(secret, user) {
-				// secret exists, check it's state
-				needToUpdateSecrets = append(needToUpdateSecrets, secret)
+			} else {
+				needUpdate, err := injectAuthSettings(secret, user)
+				if err != nil {
+					return err
+				}
+				if needUpdate {
+					needToUpdateSecrets = append(needToUpdateSecrets, secret)
+				}
 			}
 		}
 		if err := injectBackendAuthHeader(user, ac); err != nil {
@@ -268,7 +273,7 @@ func injectBackendAuthHeader(user *vmv1beta1.VMUser, ac *build.AssetsCache) erro
 	return nil
 }
 
-func injectAuthSettings(secret *corev1.Secret, vmuser *vmv1beta1.VMUser) bool {
+func injectAuthSettings(secret *corev1.Secret, vmuser *vmv1beta1.VMUser) (bool, error) {
 	if secret.Data == nil {
 		secret.Data = make(map[string][]byte)
 	}
@@ -290,7 +295,7 @@ func injectAuthSettings(secret *corev1.Secret, vmuser *vmv1beta1.VMUser) bool {
 			needUpdate = true
 			secret.Data["bearerToken"] = []byte(*vmuser.Spec.BearerToken)
 		}
-		return needUpdate
+		return needUpdate, nil
 	}
 	existUser := secret.Data["username"]
 
@@ -301,15 +306,31 @@ func injectAuthSettings(secret *corev1.Secret, vmuser *vmv1beta1.VMUser) bool {
 		needUpdate = true
 	}
 
-	existPassword := secret.Data["password"]
-	// add previously generated password.
-	if vmuser.Spec.GeneratePassword && vmuser.Spec.Password == nil {
-		vmuser.Spec.Password = ptr.To(string(existPassword))
-	} else if vmuser.Spec.Password != nil && string(existPassword) != *vmuser.Spec.Password {
+	existPassword, ok := secret.Data["password"]
+	vmUserPassword := vmuser.Spec.Password
+	if vmUserPassword == nil {
+		if !vmuser.Spec.GeneratePassword {
+			// No password set, no generation requested
+			return needUpdate, nil
+		}
+		if !ok {
+			// Existing Secret has no password
+			password, err := genPassword()
+			if err != nil {
+				return false, fmt.Errorf("cannot generate password for user=%q: %w", vmuser.Name, err)
+			}
+			secret.Data["password"] = []byte(password)
+			vmuser.Spec.Password = ptr.To(password)
+			needUpdate = true
+		} else {
+			// Use existing password from Secret
+			vmuser.Spec.Password = ptr.To(string(existPassword))
+		}
+	} else if string(existPassword) != *vmUserPassword {
 		needUpdate = true
-		secret.Data["password"] = []byte(*vmuser.Spec.Password)
+		secret.Data["password"] = []byte(*vmUserPassword)
 	}
-	return needUpdate
+	return needUpdate, nil
 }
 
 // newTargetObject returns a new object for the given targetRef kind.

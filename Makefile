@@ -203,7 +203,7 @@ docker-build: ## Build docker image with the manager.
 
 .PHONY: docker-build-config-reloader
 docker-build-config-reloader: ## Build docker image with config-reloader.
-	TAG=config-reloader-$(TAG) COMPONENT=config-reloader ROOT=./cmd/config-reloader $(MAKE) docker-build
+	$(MAKE) TAG=config-reloader-$(TAG) COMPONENT=config-reloader ROOT=./cmd/config-reloader docker-build
 
 build-operator: ROOT=./cmd
 build-operator: build
@@ -219,7 +219,7 @@ docker-push: ## Push docker image with the manager.
 
 .PHONY: docker-push-config-reloader
 docker-push-config-reloader: ## Push config-reloader docker image with the manager.
-	TAG=config-reloader-$(TAG) $(MAKE) docker-push
+	$(MAKE) TAG=config-reloader-$(TAG) docker-push
 
 # PLATFORMS defines the target platforms for the manager image be built to provide support to multiple
 # architectures. (i.e. make docker-buildx ORG=myregistry REPO=mypoperator TAG=0.0.1). To use this option you need to:

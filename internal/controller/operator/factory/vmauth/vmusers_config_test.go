@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 
 	vmv1 "github.com/VictoriaMetrics/operator/api/operator/v1"
@@ -3886,4 +3887,155 @@ func TestBuildConfig_MatchAllWithSkipRuntimeValidation(t *testing.T) {
     src_headers_match_all: true
   bearer_token: ok-token
 `, string(got))
+}
+
+func TestBuildConfig_GeneratedPasswords(t *testing.T) {
+	type opts struct {
+		name          string
+		secretData    map[string][]byte
+		specPassword  *string
+		doNotGenerate bool
+		wantGenerated bool
+		wantPassword  *string
+	}
+	f := func(o opts) {
+		t.Helper()
+		t.Run(o.name, func(t *testing.T) {
+			ctx := context.Background()
+			cr := &vmv1beta1.VMAuth{
+				ObjectMeta: metav1.ObjectMeta{Name: "vmauth", Namespace: "default"},
+				Spec:       vmv1beta1.VMAuthSpec{SelectAllByDefault: true},
+			}
+			user := &vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user", Namespace: "default"},
+				Spec: vmv1beta1.VMUserSpec{
+					GeneratePassword: !o.doNotGenerate,
+					Password:         o.specPassword,
+					TargetRefs:       []vmv1beta1.TargetRef{{Static: &vmv1beta1.StaticRef{URL: "http://backend:8428"}}},
+				},
+			}
+			key := types.NamespacedName{Namespace: user.Namespace, Name: user.PrefixedName()}
+			objects := []runtime.Object{user}
+			if o.secretData != nil {
+				objects = append(objects, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+					Data:       o.secretData,
+				})
+			}
+			testClient := k8stools.GetTestClientWithObjects(objects)
+			buildConfig := func() string {
+				t.Helper()
+				pos, err := selectUsers(ctx, testClient, cr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg, err := pos.buildConfig(ctx, testClient, cr, getAssetsCache(ctx, testClient, cr))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(cfg)
+			}
+
+			cfg := buildConfig()
+			secret := &corev1.Secret{}
+			if err := testClient.Get(ctx, key, secret); err != nil {
+				t.Fatal(err)
+			}
+			password, hasPassword := secret.Data["password"]
+			switch {
+			case o.wantGenerated:
+				if len(password) != passwordLength {
+					t.Fatalf("unexpected generated password length: got %d, want %d", len(password), passwordLength)
+				}
+			case o.wantPassword == nil:
+				if hasPassword {
+					t.Fatal("unexpected password key in the Secret")
+				}
+			default:
+				if !hasPassword || string(password) != *o.wantPassword {
+					t.Fatal("Secret does not contain the expected password")
+				}
+			}
+			var config struct {
+				Users []struct{ Password *string }
+			}
+			if err := yaml.Unmarshal([]byte(cfg), &config); err != nil {
+				t.Fatal(err)
+			}
+			if len(config.Users) != 1 {
+				t.Fatalf("unexpected number of users in the VMAuth config: got %d, want 1", len(config.Users))
+			}
+			configPassword := config.Users[0].Password
+			if len(password) == 0 || (o.doNotGenerate && o.specPassword == nil) {
+				if configPassword != nil {
+					t.Fatal("unexpected password in the VMAuth config")
+				}
+			} else if configPassword == nil || *configPassword != string(password) {
+				t.Fatal("VMAuth config does not use the password saved in the Secret")
+			}
+			if buildConfig() != cfg {
+				t.Fatal("rebuilding the config changed the credentials")
+			}
+		})
+	}
+
+	f(opts{
+		name:          "Fresh Secret, generates a password",
+		wantGenerated: true,
+	})
+	f(opts{
+		name:          "Existing Secret, generates a missing password",
+		secretData:    map[string][]byte{"username": []byte("user")},
+		wantGenerated: true,
+	})
+	f(opts{
+		name:          "Existing Secret, generation disabled, no password set",
+		secretData:    map[string][]byte{"username": []byte("user")},
+		doNotGenerate: true,
+	})
+	f(opts{
+		name:         "Existing Secret, password key is set but empty",
+		secretData:   map[string][]byte{"username": []byte("user"), "password": []byte("")},
+		wantPassword: ptr.To(""),
+	})
+	f(opts{
+		name:          "Existing Secret, password key is set but empty, do not generate",
+		secretData:    map[string][]byte{"username": []byte("user"), "password": []byte("")},
+		doNotGenerate: true,
+		wantPassword:  ptr.To(""),
+	})
+	f(opts{
+		name:         "Existing Secret, save the password from spec",
+		secretData:   map[string][]byte{"username": []byte("user")},
+		specPassword: ptr.To("explicit"),
+		wantPassword: ptr.To("explicit"),
+	})
+	f(opts{
+		name:         "Existing Secret, replace the password from spec",
+		secretData:   map[string][]byte{"username": []byte("user"), "password": []byte("stored")},
+		specPassword: ptr.To("explicit"),
+		wantPassword: ptr.To("explicit"),
+	})
+	f(opts{
+		name:         "Existing Secret, replace the password with an empty value from spec",
+		secretData:   map[string][]byte{"username": []byte("user"), "password": []byte("stored")},
+		specPassword: ptr.To(""),
+		wantPassword: ptr.To(""),
+	})
+	f(opts{
+		name:          "Fresh Secret, generation disabled",
+		doNotGenerate: true,
+	})
+	f(opts{
+		name:          "Existing Secret, generation disabled, use stored password",
+		secretData:    map[string][]byte{"username": []byte("user"), "password": []byte("stored")},
+		doNotGenerate: true,
+		wantPassword:  ptr.To("stored"),
+	})
+	f(opts{
+		name:          "Existing Secret, generation disabled, use empty password",
+		secretData:    map[string][]byte{"username": []byte("user"), "password": []byte("")},
+		doNotGenerate: true,
+		wantPassword:  ptr.To(""),
+	})
 }

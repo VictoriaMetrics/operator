@@ -165,7 +165,7 @@ func main() {
 	logger.Infof("config-reloader stopped")
 }
 
-var connTimeout = 10 * time.Second
+var connTimeout = 30 * time.Second
 
 func buildHTTPClient() *http.Client {
 	t := (http.DefaultTransport.(*http.Transport)).Clone()

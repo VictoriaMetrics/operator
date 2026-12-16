@@ -4027,7 +4027,7 @@ func TestBuildConfig_GeneratedPasswords(t *testing.T) {
 		doNotGenerate: true,
 	})
 	f(opts{
-		name:          "Existing Secret, generation disabled, use stored password",
+		name:          "Existing Secret, generation disabled, stored password is not used in config",
 		secretData:    map[string][]byte{"username": []byte("user"), "password": []byte("stored")},
 		doNotGenerate: true,
 		wantPassword:  ptr.To("stored"),

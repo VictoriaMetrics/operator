@@ -165,7 +165,7 @@ func main() {
 	logger.Infof("config-reloader stopped")
 }
 
-var connTimeout = 30 * time.Second
+var connTimeout = 60 * time.Second
 
 func buildHTTPClient() *http.Client {
 	t := (http.DefaultTransport.(*http.Transport)).Clone()
@@ -271,7 +271,7 @@ func (r *reloader) reload(ctx context.Context) error {
 
 var (
 	reloadRetryInitialBackoff = time.Second
-	reloadRetryMaxBackoff     = 30 * time.Second
+	reloadRetryMaxBackoff     = 90 * time.Second
 )
 
 func (c *cfgWatcher) start(ctx context.Context) {

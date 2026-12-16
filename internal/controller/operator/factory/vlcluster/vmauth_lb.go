@@ -146,6 +146,7 @@ unauthorized_user:
   - src_paths:
     - "/insert/.*"
     - "/internal/insert"
+    - "/internal/rpc/insert"
     url_prefix: %q
     discover_backend_ips: true
   - src_paths:

@@ -37,3 +37,22 @@ func TestBuildVMAuthLBDeployment_SecretsAndConfigMaps(t *testing.T) {
 	assert.Contains(t, mounts, corev1.VolumeMount{Name: "secret-backend-ca", ReadOnly: true, MountPath: "/etc/vm/secrets/backend-ca"})
 	assert.Contains(t, mounts, corev1.VolumeMount{Name: "configmap-extra-cfg", ReadOnly: true, MountPath: "/etc/vm/configs/extra-cfg"})
 }
+
+func TestBuildVMauthLBSecret(t *testing.T) {
+	cr := &vmv1.VLCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+	}
+	want := `unauthorized_user:
+  url_map:
+  - src_paths:
+    - "/insert/.*"
+    - "/internal/insert"
+    - "/internal/rpc/insert"
+    url_prefix: "http://vlinsertinternal-test.default.svc:9481"
+    discover_backend_ips: true
+  - src_paths:
+    - ".*"
+    url_prefix: "http://vlselectinternal-test.default.svc:9471"
+    discover_backend_ips: true`
+	assert.Equal(t, want, string(buildVMauthLBSecret(cr).Data["config.yaml"]))
+}

@@ -62,7 +62,7 @@ and optionally another proxy for each namespace (Layer 7).
 You don't need to make any changes to your applications or VictoriaMetrics pods if you're using ambient mode. 
 So, you can skip the next sections as they solely related to [sidecar mode](https://istio.io/latest/docs/setup/).
 
-Label the namespaces of VictoriaMetrics components, the operator and the clients to add them to the mesh:
+Label the namespaces of VictoriaMetrics components, the operator (assuming it's running in the `vm-operator` namespace) and the clients to add them to the mesh:
 
 ```sh
 kubectl label namespace vm istio.io/dataplane-mode=ambient;

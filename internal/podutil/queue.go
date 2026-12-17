@@ -11,7 +11,7 @@ import (
 const (
 	// PersistentQueueMetricName is the size of data pending at the on-disk queue of vmagent and vlagent.
 	PersistentQueueMetricName = "vm_persistentqueue_bytes_pending"
-	// PersistentQueueMetricLabel is the label with the hash of remote write URL.
+	// PersistentQueueMetricLabel is the label containing the hash of remote write URL.
 	PersistentQueueMetricLabel = "path"
 )
 

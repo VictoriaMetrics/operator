@@ -367,7 +367,8 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 }
 
 // needsDrainBeforeRestore returns whether persistent queues must be drained before updating VMAuth LB.
-// It returns false if no zones have changes and all of them already receive traffic.
+// It returns false if no zones have changes and there is no zone to restore:
+// all of them already receive traffic, or VMAuth is disabled or missing.
 func (zs *zones) needsDrainBeforeRestore(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed) (bool, error) {
 	if slices.Contains(zs.hasChanges, true) {
 		return true, nil
@@ -380,7 +381,9 @@ func (zs *zones) needsDrainBeforeRestore(ctx context.Context, rclient client.Cli
 	var existing vmv1beta1.VMAuth
 	if err := rclient.Get(ctx, nsn, &existing); err != nil {
 		if k8serrors.IsNotFound(err) {
-			return true, nil
+			// vmauth could be deleted by mistake or has just been enabled,
+			// create it without waiting for persistent queues to drain
+			return false, nil
 		}
 		return false, fmt.Errorf("cannot get VMAuth=%s: %w", nsn.String(), err)
 	}

@@ -400,8 +400,11 @@ func TestNeedsDrainBeforeRestore(t *testing.T) {
 	// zone is excluded by the traffic mode
 	f(opts{routed: []int{0, 1}, trafficMode: vmv1alpha1.VLDistributedTrafficModeMaintenance})
 
-	// VMAuth doesn't exist yet
-	f(opts{skipVMAuth: true, want: true})
+	// VMAuth doesn't exist, it must be created without waiting
+	f(opts{skipVMAuth: true})
+
+	// VMAuth doesn't exist and zone has changes
+	f(opts{skipVMAuth: true, hasChanges: []bool{false, true}, want: true})
 
 	// VMAuth is disabled
 	f(opts{disabled: true})

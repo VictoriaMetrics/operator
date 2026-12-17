@@ -75,3 +75,31 @@ func vmAuthTargetRef(name, policy, kind string, paths []string, objects []metav1
 	}
 	return ref
 }
+
+// HasTargetObjects returns true if got contains all the objects referenced by want.
+func HasTargetObjects(got, want []vmv1beta1.TargetRef) bool {
+	type key struct {
+		ref, kind string
+		object    vmv1beta1.NamespacedName
+	}
+	existing := make(map[key]struct{})
+	for _, ref := range got {
+		if ref.CRD == nil {
+			continue
+		}
+		for _, o := range ref.CRD.Objects {
+			existing[key{ref: ref.Name, kind: ref.CRD.Kind, object: o}] = struct{}{}
+		}
+	}
+	for _, ref := range want {
+		if ref.CRD == nil {
+			continue
+		}
+		for _, o := range ref.CRD.Objects {
+			if _, ok := existing[key{ref: ref.Name, kind: ref.CRD.Kind, object: o}]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}

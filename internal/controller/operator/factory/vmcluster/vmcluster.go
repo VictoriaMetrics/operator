@@ -206,10 +206,11 @@ func buildVMSelectService(cr *vmv1beta1.VMCluster) *corev1.Service {
 		svc.Spec.PublishNotReadyAddresses = true
 		if cr.Spec.VMSelect.ClusterNativePort != "" {
 			svc.Spec.Ports = append(svc.Spec.Ports, corev1.ServicePort{
-				Name:       "clusternative",
-				Protocol:   "TCP",
-				Port:       intstr.Parse(cr.Spec.VMSelect.ClusterNativePort).IntVal,
-				TargetPort: intstr.Parse(cr.Spec.VMSelect.ClusterNativePort),
+				Name:        "clusternative",
+				Protocol:    "TCP",
+				AppProtocol: ptr.To("tcp"),
+				Port:        intstr.Parse(cr.Spec.VMSelect.ClusterNativePort).IntVal,
+				TargetPort:  intstr.Parse(cr.Spec.VMSelect.ClusterNativePort),
 			})
 		}
 	}, build.AllowNonHeadlessDefault())
@@ -356,10 +357,11 @@ func buildVMInsertService(cr *vmv1beta1.VMCluster) *corev1.Service {
 		if cr.Spec.VMInsert.ClusterNativePort != "" {
 			svc.Spec.Ports = append(svc.Spec.Ports,
 				corev1.ServicePort{
-					Name:       "clusternative",
-					Protocol:   "TCP",
-					Port:       intstr.Parse(cr.Spec.VMInsert.ClusterNativePort).IntVal,
-					TargetPort: intstr.Parse(cr.Spec.VMInsert.ClusterNativePort),
+					Name:        "clusternative",
+					Protocol:    "TCP",
+					AppProtocol: ptr.To("tcp"),
+					Port:        intstr.Parse(cr.Spec.VMInsert.ClusterNativePort).IntVal,
+					TargetPort:  intstr.Parse(cr.Spec.VMInsert.ClusterNativePort),
 				})
 		}
 	})
@@ -470,16 +472,18 @@ func buildVMStorageService(cr *vmv1beta1.VMCluster) *corev1.Service {
 		svc.Spec.PublishNotReadyAddresses = true
 		svc.Spec.Ports = append(svc.Spec.Ports, []corev1.ServicePort{
 			{
-				Name:       "vminsert",
-				Protocol:   "TCP",
-				Port:       intstr.Parse(cr.Spec.VMStorage.VMInsertPort).IntVal,
-				TargetPort: intstr.Parse(cr.Spec.VMStorage.VMInsertPort),
+				Name:        "vminsert",
+				Protocol:    "TCP",
+				AppProtocol: ptr.To("tcp"),
+				Port:        intstr.Parse(cr.Spec.VMStorage.VMInsertPort).IntVal,
+				TargetPort:  intstr.Parse(cr.Spec.VMStorage.VMInsertPort),
 			},
 			{
-				Name:       "vmselect",
-				Protocol:   "TCP",
-				Port:       intstr.Parse(cr.Spec.VMStorage.VMSelectPort).IntVal,
-				TargetPort: intstr.Parse(cr.Spec.VMStorage.VMSelectPort),
+				Name:        "vmselect",
+				Protocol:    "TCP",
+				AppProtocol: ptr.To("tcp"),
+				Port:        intstr.Parse(cr.Spec.VMStorage.VMSelectPort).IntVal,
+				TargetPort:  intstr.Parse(cr.Spec.VMStorage.VMSelectPort),
 			},
 		}...)
 		if cr.Spec.VMStorage.VMBackup != nil {

@@ -93,13 +93,25 @@ type VMDistributedZoneCommon struct {
 	UpdatePause *metav1.Duration `json:"updatePause,omitempty"`
 }
 
-type VMDistributedTrafficMode string
+// DistributedTrafficMode defines traffic allowed for a zone
+type DistributedTrafficMode string
 
 const (
-	VMDistributedTrafficModeReadWrite   VMDistributedTrafficMode = "read-write"
-	VMDistributedTrafficModeReadOnly    VMDistributedTrafficMode = "read-only"
-	VMDistributedTrafficModeWriteOnly   VMDistributedTrafficMode = "write-only"
-	VMDistributedTrafficModeMaintenance VMDistributedTrafficMode = "maintenance"
+	DistributedTrafficModeReadWrite   DistributedTrafficMode = "read-write"
+	DistributedTrafficModeReadOnly    DistributedTrafficMode = "read-only"
+	DistributedTrafficModeWriteOnly   DistributedTrafficMode = "write-only"
+	DistributedTrafficModeMaintenance DistributedTrafficMode = "maintenance"
+)
+
+// Deprecated: use DistributedTrafficMode
+type VMDistributedTrafficMode = DistributedTrafficMode
+
+// Deprecated: use DistributedTrafficMode constants
+const (
+	VMDistributedTrafficModeReadWrite   = DistributedTrafficModeReadWrite
+	VMDistributedTrafficModeReadOnly    = DistributedTrafficModeReadOnly
+	VMDistributedTrafficModeWriteOnly   = DistributedTrafficModeWriteOnly
+	VMDistributedTrafficModeMaintenance = DistributedTrafficModeMaintenance
 )
 
 // VMDistributedBackendType defines the storage backend type for all zones.
@@ -119,7 +131,7 @@ type VMDistributedZone struct {
 	Name string `json:"name"`
 	// TrafficMode defines allowed traffic mode for a zone: read-only, write-only, read-write, maintenance
 	// +kubebuilder:validation:Enum=read-only;write-only;read-write;maintenance
-	TrafficMode VMDistributedTrafficMode `json:"trafficMode,omitempty"`
+	TrafficMode DistributedTrafficMode `json:"trafficMode,omitempty"`
 	// VMCluster defines a new inline or referencing existing one VMCluster.
 	// Mutually exclusive with VMSingle in the same zone.
 	// +optional

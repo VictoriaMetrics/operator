@@ -12,6 +12,7 @@ import (
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/build"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/logger"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/reconcile"
+	"github.com/VictoriaMetrics/operator/internal/podutil"
 )
 
 const (
@@ -47,23 +48,14 @@ func CreateOrUpdate(ctx context.Context, cr *vmv1alpha1.VLDistributed, rclient c
 		return fmt.Errorf("failed to build distributed zones VLDistributed=%s: %w", nsn.String(), err)
 	}
 
-	// Apply changes to VLClusters one by one if new spec needs to be applied
-	lastZoneIdx := max(0, len(cr.Spec.Zones)-1)
-	for i := range cr.Spec.Zones {
-		if err := zs.upgrade(ctx, rclient, cr, i); err != nil {
-			return err
-		}
-
-		// Sleep for zoneUpdatePause time between VLClusters updates (unless its the last one)
-		if i != lastZoneIdx && zs.hasChanges[i] && !reconcile.IsDryRun() {
-			item := fmt.Sprintf("%d/%d", i+1, len(cr.Spec.Zones))
-			logger.WithContext(ctx).Info("pausing between zone updates", "name", nsn.String(), "zone", item, "updatePause", cr.Spec.ZoneCommon.UpdatePause.Duration)
-			select {
-			case <-time.After(cr.Spec.ZoneCommon.UpdatePause.Duration):
-			case <-ctx.Done():
-				return fmt.Errorf("update of VLDistributed=%s was canceled by controller", nsn.String())
-			}
-		}
+	pause := cr.Spec.ZoneCommon.UpdatePause.Duration
+	if reconcile.IsDryRun() {
+		pause = 0
+	}
+	if err := podutil.UpgradeZones(ctx, cr, zs.hasChanges, pause, func(i int) error {
+		return zs.upgrade(ctx, rclient, cr, i)
+	}); err != nil {
+		return err
 	}
 
 	logger.WithContext(ctx).Info("reconciliation completed", "name", nsn.String())

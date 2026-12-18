@@ -90,13 +90,15 @@ type VLDistributedZoneCommon struct {
 	UpdatePause *metav1.Duration `json:"updatePause,omitempty"`
 }
 
-type VLDistributedTrafficMode string
+// Deprecated: use DistributedTrafficMode
+type VLDistributedTrafficMode = DistributedTrafficMode
 
+// Deprecated: use DistributedTrafficMode constants
 const (
-	VLDistributedTrafficModeReadWrite   VLDistributedTrafficMode = "read-write"
-	VLDistributedTrafficModeReadOnly    VLDistributedTrafficMode = "read-only"
-	VLDistributedTrafficModeWriteOnly   VLDistributedTrafficMode = "write-only"
-	VLDistributedTrafficModeMaintenance VLDistributedTrafficMode = "maintenance"
+	VLDistributedTrafficModeReadWrite   = DistributedTrafficModeReadWrite
+	VLDistributedTrafficModeReadOnly    = DistributedTrafficModeReadOnly
+	VLDistributedTrafficModeWriteOnly   = DistributedTrafficModeWriteOnly
+	VLDistributedTrafficModeMaintenance = DistributedTrafficModeMaintenance
 )
 
 // VLDistributedBackendType defines the storage backend type for all zones.
@@ -116,7 +118,7 @@ type VLDistributedZone struct {
 	Name string `json:"name"`
 	// TrafficMode defines allowed traffic mode for a zone: read-only, write-only, read-write, maintenance
 	// +kubebuilder:validation:Enum=read-only;write-only;read-write;maintenance
-	TrafficMode VLDistributedTrafficMode `json:"trafficMode,omitempty"`
+	TrafficMode DistributedTrafficMode `json:"trafficMode,omitempty"`
 	// VLCluster defines a new inline or referencing existing one VLCluster.
 	// Mutually exclusive with VLSingle in the same zone.
 	// +optional

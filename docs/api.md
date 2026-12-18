@@ -1539,6 +1539,15 @@ Appears in: [VLDistributedAuth (v1alpha1)](#v1alpha1-vldistributedauth), [VMDist
 | name<a href="#v1alpha1-distributedauth-name" id="v1alpha1-distributedauth-name">#</a><a id="distributedauth-name"></a><br/>_string_ | _(Optional)_<br/>Name specifies the static name to be used for the DistributedAuth when Spec is provided. |
 | spec<a href="#v1alpha1-distributedauth-spec" id="v1alpha1-distributedauth-spec">#</a><a id="distributedauth-spec"></a><br/>_[VMAuthSpec (v1beta1)](#v1beta1-vmauthspec)_ | _(Optional)_<br/>Spec defines the desired state of a new VMAuth. |
 
+#### DistributedTrafficMode {#v1alpha1-distributedtrafficmode}
+<a id="distributedtrafficmode"></a>
+
+_Underlying type:_ _string_
+
+DistributedTrafficMode defines traffic allowed for a zone
+
+Appears in: [VLDistributedTrafficMode](#vldistributedtrafficmode), [VLDistributedZone (v1alpha1)](#v1alpha1-vldistributedzone), [VMDistributedTrafficMode](#vmdistributedtrafficmode), [VMDistributedZone (v1alpha1)](#v1alpha1-vmdistributedzone)
+
 #### VLDistributed {#v1alpha1-vldistributed}
 <a id="vldistributed"></a>
 
@@ -1590,13 +1599,6 @@ Appears in: [VLDistributed (v1alpha1)](#v1alpha1-vldistributed)
 | zoneCommon<a href="#v1alpha1-vldistributedspec-zonecommon" id="v1alpha1-vldistributedspec-zonecommon">#</a><a id="vldistributedspec-zonecommon"></a><br/>_[VLDistributedZoneCommon (v1alpha1)](#v1alpha1-vldistributedzonecommon)_ | _(Optional)_<br/>ZoneCommon defines common properties for all zones |
 | zones<a href="#v1alpha1-vldistributedspec-zones" id="v1alpha1-vldistributedspec-zones">#</a><a id="vldistributedspec-zones"></a><br/>_[VLDistributedZone (v1alpha1)](#v1alpha1-vldistributedzone) array_ | _(Required)_<br/>Zones is a list of zones to update. Each item in the list represents a "zone" within the distributed setup. |
 
-#### VLDistributedTrafficMode {#v1alpha1-vldistributedtrafficmode}
-<a id="vldistributedtrafficmode"></a>
-
-_Underlying type:_ _string_
-
-Appears in: [VLDistributedZone (v1alpha1)](#v1alpha1-vldistributedzone)
-
 #### VLDistributedZone {#v1alpha1-vldistributedzone}
 <a id="vldistributedzone"></a>
 
@@ -1608,7 +1610,7 @@ Appears in: [VLDistributedSpec (v1alpha1)](#v1alpha1-vldistributedspec)
 | --- | --- |
 | name<a href="#v1alpha1-vldistributedzone-name" id="v1alpha1-vldistributedzone-name">#</a><a id="vldistributedzone-name"></a><br/>_string_ | _(Required)_<br/>Name defines a name of zone, which can be used in zoneCommon spec as %ZONE% |
 | remoteWrite<a href="#v1alpha1-vldistributedzone-remotewrite" id="v1alpha1-vldistributedzone-remotewrite">#</a><a id="vldistributedzone-remotewrite"></a><br/>_[VLDistributedZoneRemoteWriteSpec (v1alpha1)](#v1alpha1-vldistributedzoneremotewritespec)_ | _(Optional)_<br/>RemoteWrite defines VLAgent remote write settings for given zone |
-| trafficMode<a href="#v1alpha1-vldistributedzone-trafficmode" id="v1alpha1-vldistributedzone-trafficmode">#</a><a id="vldistributedzone-trafficmode"></a><br/>_[VLDistributedTrafficMode (v1alpha1)](#v1alpha1-vldistributedtrafficmode)_ | _(Required)_<br/>TrafficMode defines allowed traffic mode for a zone: read-only, write-only, read-write, maintenance |
+| trafficMode<a href="#v1alpha1-vldistributedzone-trafficmode" id="v1alpha1-vldistributedzone-trafficmode">#</a><a id="vldistributedzone-trafficmode"></a><br/>_[DistributedTrafficMode (v1alpha1)](#v1alpha1-distributedtrafficmode)_ | _(Required)_<br/>TrafficMode defines allowed traffic mode for a zone: read-only, write-only, read-write, maintenance |
 | vlagent<a href="#v1alpha1-vldistributedzone-vlagent" id="v1alpha1-vldistributedzone-vlagent">#</a><a id="vldistributedzone-vlagent"></a><br/>_[VLDistributedZoneAgent (v1alpha1)](#v1alpha1-vldistributedzoneagent)_ | _(Optional)_<br/>VLAgent defines VLAgent to balance incoming traffic between VLClusters. |
 | vlcluster<a href="#v1alpha1-vldistributedzone-vlcluster" id="v1alpha1-vldistributedzone-vlcluster">#</a><a id="vldistributedzone-vlcluster"></a><br/>_[VLDistributedZoneCluster (v1alpha1)](#v1alpha1-vldistributedzonecluster)_ | _(Optional)_<br/>VLCluster defines a new inline or referencing existing one VLCluster.<br />Mutually exclusive with VLSingle in the same zone. |
 | vlsingle<a href="#v1alpha1-vldistributedzone-vlsingle" id="v1alpha1-vldistributedzone-vlsingle">#</a><a id="vldistributedzone-vlsingle"></a><br/>_[VLDistributedZoneSingle (v1alpha1)](#v1alpha1-vldistributedzonesingle)_ | _(Optional)_<br/>VLSingle defines a new inline or referencing existing one VLSingle.<br />Mutually exclusive with VLCluster in the same zone. |
@@ -1801,13 +1803,6 @@ Appears in: [VMDistributed (v1alpha1)](#v1alpha1-vmdistributed)
 | zoneCommon<a href="#v1alpha1-vmdistributedspec-zonecommon" id="v1alpha1-vmdistributedspec-zonecommon">#</a><a id="vmdistributedspec-zonecommon"></a><br/>_[VMDistributedZoneCommon (v1alpha1)](#v1alpha1-vmdistributedzonecommon)_ | _(Optional)_<br/>ZoneCommon defines common properties for all zones |
 | zones<a href="#v1alpha1-vmdistributedspec-zones" id="v1alpha1-vmdistributedspec-zones">#</a><a id="vmdistributedspec-zones"></a><br/>_[VMDistributedZone (v1alpha1)](#v1alpha1-vmdistributedzone) array_ | _(Required)_<br/>Zones is a list of zones to update. Each item in the list represents a "zone" within the distributed setup. |
 
-#### VMDistributedTrafficMode {#v1alpha1-vmdistributedtrafficmode}
-<a id="vmdistributedtrafficmode"></a>
-
-_Underlying type:_ _string_
-
-Appears in: [VMDistributedZone (v1alpha1)](#v1alpha1-vmdistributedzone)
-
 #### VMDistributedZone {#v1alpha1-vmdistributedzone}
 <a id="vmdistributedzone"></a>
 
@@ -1819,7 +1814,7 @@ Appears in: [VMDistributedSpec (v1alpha1)](#v1alpha1-vmdistributedspec)
 | --- | --- |
 | name<a href="#v1alpha1-vmdistributedzone-name" id="v1alpha1-vmdistributedzone-name">#</a><a id="vmdistributedzone-name"></a><br/>_string_ | _(Required)_<br/>Name defines a name of zone, which can be used in zoneCommon spec as %ZONE% |
 | remoteWrite<a href="#v1alpha1-vmdistributedzone-remotewrite" id="v1alpha1-vmdistributedzone-remotewrite">#</a><a id="vmdistributedzone-remotewrite"></a><br/>_[VMDistributedZoneRemoteWriteSpec (v1alpha1)](#v1alpha1-vmdistributedzoneremotewritespec)_ | _(Optional)_<br/>RemoteWrite defines VMAgent remote write settings for given zone |
-| trafficMode<a href="#v1alpha1-vmdistributedzone-trafficmode" id="v1alpha1-vmdistributedzone-trafficmode">#</a><a id="vmdistributedzone-trafficmode"></a><br/>_[VMDistributedTrafficMode (v1alpha1)](#v1alpha1-vmdistributedtrafficmode)_ | _(Required)_<br/>TrafficMode defines allowed traffic mode for a zone: read-only, write-only, read-write, maintenance |
+| trafficMode<a href="#v1alpha1-vmdistributedzone-trafficmode" id="v1alpha1-vmdistributedzone-trafficmode">#</a><a id="vmdistributedzone-trafficmode"></a><br/>_[DistributedTrafficMode (v1alpha1)](#v1alpha1-distributedtrafficmode)_ | _(Required)_<br/>TrafficMode defines allowed traffic mode for a zone: read-only, write-only, read-write, maintenance |
 | vmagent<a href="#v1alpha1-vmdistributedzone-vmagent" id="v1alpha1-vmdistributedzone-vmagent">#</a><a id="vmdistributedzone-vmagent"></a><br/>_[VMDistributedZoneAgent (v1alpha1)](#v1alpha1-vmdistributedzoneagent)_ | _(Optional)_<br/>VMAgent defines VMAgent to balance incoming traffic between VMClusters. |
 | vmcluster<a href="#v1alpha1-vmdistributedzone-vmcluster" id="v1alpha1-vmdistributedzone-vmcluster">#</a><a id="vmdistributedzone-vmcluster"></a><br/>_[VMDistributedZoneCluster (v1alpha1)](#v1alpha1-vmdistributedzonecluster)_ | _(Optional)_<br/>VMCluster defines a new inline or referencing existing one VMCluster.<br />Mutually exclusive with VMSingle in the same zone. |
 | vmsingle<a href="#v1alpha1-vmdistributedzone-vmsingle" id="v1alpha1-vmdistributedzone-vmsingle">#</a><a id="vmdistributedzone-vmsingle"></a><br/>_[VMDistributedZoneSingle (v1alpha1)](#v1alpha1-vmdistributedzonesingle)_ | _(Optional)_<br/>VMSingle defines a new inline or referencing existing one VMSingle.<br />Mutually exclusive with VMCluster in the same zone. |

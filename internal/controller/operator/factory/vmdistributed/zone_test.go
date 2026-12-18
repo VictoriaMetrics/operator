@@ -136,11 +136,11 @@ func TestGetZones(t *testing.T) {
 				Zones: []vmv1alpha1.VMDistributedZone{
 					{
 						Name:        "zone-a",
-						TrafficMode: vmv1alpha1.VMDistributedTrafficModeMaintenance,
+						TrafficMode: vmv1alpha1.DistributedTrafficModeMaintenance,
 					},
 					{
 						Name:        "zone-b",
-						TrafficMode: vmv1alpha1.VMDistributedTrafficModeReadWrite,
+						TrafficMode: vmv1alpha1.DistributedTrafficModeReadWrite,
 					},
 				},
 			},
@@ -388,7 +388,7 @@ func TestZonesSorting(t *testing.T) {
 			backends:     make([]vmBackend, len(o.clusters)),
 			vmagents:     make([]*vmv1beta1.VMAgent, len(o.clusters)),
 			hasChanges:   make([]bool, len(o.clusters)),
-			trafficModes: make([]vmv1alpha1.VMDistributedTrafficMode, len(o.clusters)),
+			trafficModes: make([]vmv1alpha1.DistributedTrafficMode, len(o.clusters)),
 		}
 		for i, c := range o.clusters {
 			zs.backends[i] = vmBackend{obj: c}

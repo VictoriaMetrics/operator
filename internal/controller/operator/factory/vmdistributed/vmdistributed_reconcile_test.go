@@ -428,7 +428,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 				Zones: []vmv1alpha1.VMDistributedZone{
 					{
 						Name:        zoneName,
-						TrafficMode: vmv1alpha1.VMDistributedTrafficModeReadOnly,
+						TrafficMode: vmv1alpha1.DistributedTrafficModeReadOnly,
 						VMCluster:   zoneSpec,
 						VMAgent: vmv1alpha1.VMDistributedZoneAgent{
 							Spec: vmv1alpha1.VMDistributedZoneAgentSpec{
@@ -481,7 +481,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 				Zones: []vmv1alpha1.VMDistributedZone{
 					{
 						Name:        zoneName,
-						TrafficMode: vmv1alpha1.VMDistributedTrafficModeReadWrite,
+						TrafficMode: vmv1alpha1.DistributedTrafficModeReadWrite,
 						VMCluster:   zoneSpec,
 						VMAgent: vmv1alpha1.VMDistributedZoneAgent{
 							Spec: vmv1alpha1.VMDistributedZoneAgentSpec{
@@ -495,7 +495,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 		},
 		preRun: func(ctx context.Context, c *k8stools.ClientWithActions, cr *vmv1alpha1.VMDistributed) {
 			crCopy := cr.DeepCopy()
-			crCopy.Spec.Zones[0].TrafficMode = vmv1alpha1.VMDistributedTrafficModeReadOnly
+			crCopy.Spec.Zones[0].TrafficMode = vmv1alpha1.DistributedTrafficModeReadOnly
 			assert.NoError(t, CreateOrUpdate(ctx, crCopy, c))
 			c.Actions = nil
 		},
@@ -534,7 +534,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 				Zones: []vmv1alpha1.VMDistributedZone{
 					{
 						Name:        zoneName,
-						TrafficMode: vmv1alpha1.VMDistributedTrafficModeReadOnly,
+						TrafficMode: vmv1alpha1.DistributedTrafficModeReadOnly,
 						VMCluster:   zoneSpec,
 						VMAgent: vmv1alpha1.VMDistributedZoneAgent{
 							Spec: vmv1alpha1.VMDistributedZoneAgentSpec{

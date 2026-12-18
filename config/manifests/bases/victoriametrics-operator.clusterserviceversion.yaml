@@ -947,6 +947,12 @@ spec:
   maintainers:
   - email: nik@victoriametrics.com
     name: f41gh7
+  - email: haley@victoriametrics.com
+    name: HaleyGo
+  - email: andrew.chubatiuk@gmail.com
+    name: AndrewChubatiuk
+  - email: vrutkovsky@victoriametrics.com
+    name: vrutkovs
   - email: info@victoriametrics.com
     name: info
   maturity: beta

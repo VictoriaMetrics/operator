@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -342,7 +343,19 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 		return fmt.Errorf("zone=%s: failed to reconcile VMAgent=%s: %w", item, nsnAgent.String(), err)
 	}
 
+	// Wait for the queue only if there is something to restore in VMAuth LB.
+	// This code runs on every periodic reconcile, so an unconditional wait would block it for up to readyTimeout
+	// while any zone has pending data, e.g. after an outage, even if there is nothing to update.
+	// Checking zone changes alone isn't enough: if the previous rollout failed after applying the spec,
+	// there are no changes left, but the zone is still excluded from VMAuth LB.
+	var needsDrain bool
 	if newAcceptsWrites {
+		var err error
+		if needsDrain, err = zs.needsDrainBeforeRestore(ctx, rclient, cr); err != nil {
+			return fmt.Errorf("zone=%s: %w", item, err)
+		}
+	}
+	if needsDrain {
 		// wait for empty persistent queue before restoring in LB
 		zs.waitForEmptyPQ(ctx, rclient, defaultMetricsCheckInterval, i)
 		if ctx.Err() != nil {
@@ -358,6 +371,30 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 	return nil
 }
 
+// needsDrainBeforeRestore returns whether persistent queues must be drained before updating VMAuth LB.
+// It returns false if no zones have changes and there is no zone to restore:
+// all of them already receive traffic, or VMAuth is disabled or missing.
+func (zs *zones) needsDrainBeforeRestore(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistributed) (bool, error) {
+	if slices.Contains(zs.hasChanges, true) {
+		return true, nil
+	}
+	vmAuth := buildVMAuthLB(cr, zs)
+	if vmAuth == nil {
+		return false, nil
+	}
+	nsn := types.NamespacedName{Name: vmAuth.Name, Namespace: vmAuth.Namespace}
+	var existing vmv1beta1.VMAuth
+	if err := rclient.Get(ctx, nsn, &existing); err != nil {
+		if k8serrors.IsNotFound(err) {
+			// vmauth could be deleted by mistake or has just been enabled,
+			// create it without waiting for persistent queues to drain
+			return false, nil
+		}
+		return false, fmt.Errorf("cannot get VMAuth=%s: %w", nsn.String(), err)
+	}
+	return !podutil.HasTargetObjects(existing.Spec.DefaultTargetRefs, vmAuth.Spec.DefaultTargetRefs), nil
+}
+
 func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistributed, excludeIds ...int) error {
 	owner := cr.AsOwner()
 	if !ptr.Deref(cr.Spec.VMAuth.Enabled, true) {
@@ -371,7 +408,7 @@ func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1al
 }
 
 var vmAgentQueueMetricQueries = []podutil.MetricQuery{
-	{Name: vmAgentQueueMetricName, Dimension: "url"},
+	{Name: podutil.PersistentQueueMetricName, Dimension: podutil.PersistentQueueMetricLabel},
 }
 
 func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, interval time.Duration, clusterIdx int) {
@@ -393,14 +430,21 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 				// Treat fetch errors as transient -> not ready, continue polling.
 				return false, nil
 			}
-			for u, v := range metrics[vmAgentQueueMetricName] {
-				if u != backendURL {
+			var found bool
+			for queuePath, v := range metrics[podutil.PersistentQueueMetricName] {
+				if !podutil.IsPersistentQueueForURL(queuePath, backendURL) {
 					continue
 				}
+				found = true
 				if v > 0 {
 					logger.WithContext(ctx).V(1).Info("persistent queue on VMAgent instance is not ready", "url", addr, "name", nsn.String(), "size", v)
 					return false, nil
 				}
+			}
+			if !found {
+				// it could be expected if the agent doesn't write to the new zone yet
+				logger.WithContext(ctx).Info("VMAgent instance has no persistent queue for the given backend, skip waiting for it", "url", addr, "name", nsn.String(), "backendURL", backendURL)
+				return true, nil
 			}
 			logger.WithContext(ctx).V(1).Info("all persistent queues on VMAgent for given cluster were drained", "url", addr, "name", nsn.String())
 			return true, nil

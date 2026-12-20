@@ -727,7 +727,7 @@ var clusterPeerNameMinVersion = semver.MustParse("v0.30.0")
 // to start with the flag, while without it a pod only gets a random peer name,
 // so the flag is skipped for bare digests too.
 func usesClusterPeerName(cr *vmv1beta1.VMAlertmanager) bool {
-	return ptr.Deref(cr.Spec.ReplicaCount, 0) > 1 && !isBareDigest(cr.Spec.Image.Tag) && alertmanagerAtLeast(cr, clusterPeerNameMinVersion)
+	return ptr.Deref(cr.Spec.ReplicaCount, 0) > 1 && len(cr.Spec.AdditionalPeers) == 0 && !isBareDigest(cr.Spec.Image.Tag) && alertmanagerAtLeast(cr, clusterPeerNameMinVersion)
 }
 
 // isBareDigest reports whether tag is an image digest without a version tag,

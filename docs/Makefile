@@ -1,6 +1,6 @@
 UID := "$(shell id -u)"
 PLATFORM := $(shell uname -m)
-DOCKER_PLATFORM := "linux/$(if $(findstring $(PLATFORM),arm64),arm64,amd64)"
+DOCKER_PLATFORM := "linux/$(if $(findstring $(PLATFORM),aarch64),aarch64,amd64)"
 
 REPODIR := $(dir $(realpath $(lastword $(MAKEFILE_LIST))))
 WORKDIR := $(REPODIR)/..

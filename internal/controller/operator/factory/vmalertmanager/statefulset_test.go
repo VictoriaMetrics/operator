@@ -182,11 +182,12 @@ func Test_addClusterLabel(t *testing.T) {
 
 func Test_addClusterPeerName(t *testing.T) {
 	type opts struct {
-		tag          string
-		replicaCount *int32
-		extraArgs    map[string]string
-		want         []string
-		wantEnv      bool
+		tag             string
+		replicaCount    *int32
+		extraArgs       map[string]string
+		additionalPeers []string
+		want            []string
+		wantEnv         bool
 	}
 	f := func(o opts) {
 		t.Helper()
@@ -198,6 +199,7 @@ func Test_addClusterPeerName(t *testing.T) {
 					ReplicaCount: o.replicaCount,
 					ExtraArgs:    o.extraArgs,
 				},
+				AdditionalPeers: o.additionalPeers,
 			},
 		}
 		spec, err := makeStatefulSetSpec(cr)
@@ -278,6 +280,13 @@ func Test_addClusterPeerName(t *testing.T) {
 	f(opts{
 		tag:          "v0.35.0",
 		replicaCount: ptr.To[int32](1),
+	})
+
+	// additional peers: skipped like --cluster.label
+	f(opts{
+		tag:             "v0.35.0",
+		replicaCount:    ptr.To[int32](2),
+		additionalPeers: []string{"am-external-0.monitoring:9094"},
 	})
 
 	// extraArgs overrides generated peer name

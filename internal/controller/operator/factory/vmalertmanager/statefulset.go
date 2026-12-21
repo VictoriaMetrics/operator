@@ -722,6 +722,7 @@ var clusterPeerNameMinVersion = semver.MustParse("v0.30.0")
 // usesClusterPeerName reports whether --cluster.peer-name is set to the pod name.
 //
 // It's skipped for <2 replicas, since there are no peers to gossip with,
+// when spec.additionalPeers is set, like --cluster.label,
 // and for Alertmanager versions that don't support the flag. A bare digest
 // such as `sha256:<hex>` carries no version, and an older Alertmanager fails
 // to start with the flag, while without it a pod only gets a random peer name,

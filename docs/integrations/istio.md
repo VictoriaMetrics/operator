@@ -14,7 +14,7 @@ We'll start with a simple setup and gradually add more advanced configurations,
 covering common challenges and best practices along the way.
 We recommend using the minimal viable configuration that meets your needs to avoid unnecessary complexity.
 
-## Prerequisites
+# Prerequisites
 
 Before we dive into the details, let's set up a test Kubernetes cluster with VictoriaMetrics and Istio.
 This setup will be the foundation for the rest of the tutorial, so make sure to follow each step carefully.
@@ -55,29 +55,7 @@ Now, install:
 - VictoriaMetrics [storage](https://docs.victoriametrics.com/operator/quick-start/#storage)
 - VictoriaMetrics [agent and demo-app](https://docs.victoriametrics.com/operator/quick-start/#scraping)
 
-## Ambient mode
-
-In [ambient mode](https://istio.io/latest/docs/ambient/overview/), Istio handles network traffic management using a proxy on each node (Layer 4) 
-and optionally another proxy for each namespace (Layer 7).
-You don't need to make any changes to your applications or VictoriaMetrics pods if you're using ambient mode. 
-So, you can skip the next sections as they solely related to [sidecar mode](https://istio.io/latest/docs/setup/).
-
-Label the namespaces of VictoriaMetrics components, the operator (assuming it's running in the `vm-operator` namespace) and the clients to add them to the mesh:
-
-```sh
-kubectl label namespace vm istio.io/dataplane-mode=ambient;
-kubectl label namespace vm-operator istio.io/dataplane-mode=ambient;
-```
-
-Pods keep running as before and need no restart or sidecar.
-The operator needs no special settings either:
-
-- `appProtocol` hints are not used. `ztunnel` proxies at Layer 4 and does not detect protocols, so `vminsert` and `vmselect` connect to `vmstorage` without handshake timeouts.
-- With a mesh-wide `STRICT` `PeerAuthentication`, `VMAgent` scrapes pod IPs over plain `http`: `ztunnel` wraps the traffic in mTLS. `serviceScrapeSpec` with `tlsConfig` and the `VMAgent` certificate patch from the strict policy are not needed.
-- `waitForConfigReload` on `VMAuth` works without a `PeerAuthentication` override, as long as the operator namespace is in the mesh. `ztunnel` rejects plain-text requests from namespaces outside the mesh in `STRICT` mode, and the reconcile fails with `timed out waiting for ... to reload config`.
-- Do not mix sidecar and ambient pods of the same components in `STRICT` mode. A sidecar pod sends plain text to an ambient pod, and `ztunnel` rejects it with `explicitly denied by: istio-system/istio_converted_static_strict`. Remove the sidecars before you switch.
-
-## Permissive policy
+# Permissive policy
 
 Everything should work without any changes as long as both 
 the application and the VictoriaMetrics pods are using a permissive [peer authentication policy](https://istio.io/latest/docs/tasks/security/authentication/authn-policy/).
@@ -353,111 +331,7 @@ Let the sidecar encrypt the traffic and keep the application ports plain.
 If you must keep application-level TLS on a port, set `appProtocol: https` (or `tcp`) on it with `serviceSpec`,
 so the sidecar doesn't try to parse the encrypted stream as HTTP.
 
-## VMCluster
-
-`vminsert` and `vmselect` talk to `vmstorage` over a binary RPC protocol on ports `8400` and `8401`.
-If a Service port has no `appProtocol` and its name doesn't follow the [Istio naming scheme](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/),
-the sidecar [detects the protocol automatically](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/#automatic-protocol-selection).
-This detection can stall these connections, because the server waits for the client hello.
-`vmselect` and `vminsert` then fail sporadically with errors like:
-
-```
-503: error occured during search: cannot fetch query results from vmstorage nodes: cannot perform search on vmstorage vmstorage-demo-0.vmstorage-demo.vm:8401:
-cannot obtain connection from a pool: cannot perform "vmselect" handshake with server "vmstorage-demo-0.vmstorage-demo.vm:8401":
-cannot read success response after sending hello: cannot read message with size 2: read tcp4 10.244.2.4:56728->10.244.1.4:8401: i/o timeout; read only 0 bytes
-```
-
-```
-cannot dial storageNode "vmstorage-demo-0.vmstorage-demo.vm:8400": handshake error: cannot read success response after sending hello: ... i/o timeout; read only 0 bytes
-```
-
-The operator sets `appProtocol: tcp` on the `vminsert` and `vmselect` ports of the `vmstorage` Service by default, as well as on the `clusternative` ports of `vminsert` and `vmselect`. Other ports are left unchanged as they are not relying on protocol detection.
-
-Custom appProtocols can be set using `serviceSpec`:
-
-```yaml
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMCluster
-metadata:
-  name: demo
-  namespace: vm
-spec:
-  vmstorage:
-    serviceSpec:
-      useAsDefault: true
-      spec:
-        clusterIP: None
-        publishNotReadyAddresses: true
-        ports:
-          - name: http
-            port: 8482
-            targetPort: 8482
-            protocol: TCP
-          - name: vminsert
-            port: 8400
-            targetPort: 8400
-            protocol: TCP
-            appProtocol: tcp
-          - name: vmselect
-            port: 8401
-            targetPort: 8401
-            protocol: TCP
-            appProtocol: tcp
-```
-
-Restart `vminsert` and `vmselect` pods after the change, so they drop already pooled broken connections.
-
-With older operator versions, also set `appProtocol: tcp` on the optional `clusterNativeListenPort` of `vminsert` or `vmselect` using `serviceSpec`.
-
-## VMAuth and headless Services
-
-In sidecar mode, Envoy does not track the endpoints of a headless Service (`clusterIP: None`).
-It connects to the IP address the client has dialed, with no health checking or endpoint updates.
-The operator creates headless Services for `vmselect`, `vmstorage` and the storage and select components of `VLCluster` and `VTCluster`.
-
-`VMAuth` keeps idle keep-alive connections to its sidecar, and the sidecar binds each of them to the IP address it saw at connect time.
-When the backend pod restarts and gets a new IP, a pooled connection can keep pointing at the old one.
-The sidecar answers requests on it with `503 URX,UF` after a `connection_timeout` of about 30 seconds.
-`VMAuth` sees a valid HTTP response and keeps the connection.
-The stuck connection is picked again whenever the other connections are busy.
-As a result, about 1 request per minute fails for several minutes after the restart.
-It recovers only after the connection is idle for longer than `-idleConnTimeout` (50s by default) or after `VMAuth` is restarted.
-
-Route `VMAuth` to a regular `ClusterIP` Service instead. Envoy discovers its endpoints and drops old pods at once.
-Add an additional Service to the component and make the `VMUser` target use it:
-
-```yaml
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMCluster
-metadata:
-  name: demo
-  namespace: vm
-spec:
-  vmselect:
-    serviceSpec:
-      spec:
-        type: ClusterIP
----
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMUser
-metadata:
-  name: demo
-  namespace: vm
-spec:
-  bearerToken: demo
-  targetRefs:
-    - crd:
-        kind: VMCluster/vmselect
-        name: demo
-        namespace: vm
-        useExtraService: true
-      paths: ["/select/0/prometheus/.*"]
-```
-
-The operator creates the `vmselect-demo-additional-service` Service and the `VMUser` points to it.
-`vmselect` pod IP changes no longer cause failed requests.
-
-## Strict policy
+# Strict policy
 
 With `STRICT` mode in every namespace (including the one with VictoriaMetrics components), sidecars reject all plain-text traffic.
 Traffic that goes through Kubernetes Services (`remoteWrite`, queries, `vmstorage` ports, `vmalertmanager` gossip) is already encrypted by the sidecars and keeps working.
@@ -543,7 +417,135 @@ Skip this step if `waitForConfigReload` is disabled.
 
 Pod probes keep working, because Istio rewrites them to go through the sidecar agent.
 
-## Scrape Istio metrics
+# Ambient mode
+
+In [ambient mode](https://istio.io/latest/docs/ambient/overview/), Istio handles network traffic management using a proxy on each node (Layer 4) 
+and optionally another proxy for each namespace (Layer 7).
+You don't need to make any changes to your applications or VictoriaMetrics pods if you're using ambient mode. 
+So, you can skip the next sections as they solely related to [sidecar mode](https://istio.io/latest/docs/setup/).
+
+Label the namespaces of VictoriaMetrics components, the operator (assuming it's running in the `vm-operator` namespace) and the clients to add them to the mesh:
+
+```sh
+kubectl label namespace vm istio.io/dataplane-mode=ambient;
+kubectl label namespace vm-operator istio.io/dataplane-mode=ambient;
+```
+
+Pods keep running as before and need no restart or sidecar.
+The operator needs no special settings either:
+
+- `appProtocol` hints are not used. `ztunnel` proxies at Layer 4 and does not detect protocols, so `vminsert` and `vmselect` connect to `vmstorage` without handshake timeouts.
+- With a mesh-wide `STRICT` `PeerAuthentication`, `VMAgent` scrapes pod IPs over plain `http`: `ztunnel` wraps the traffic in mTLS. `serviceScrapeSpec` with `tlsConfig` and the `VMAgent` certificate patch from the strict policy are not needed.
+- `waitForConfigReload` on `VMAuth` works without a `PeerAuthentication` override, as long as the operator namespace is in the mesh. `ztunnel` rejects plain-text requests from namespaces outside the mesh in `STRICT` mode, and the reconcile fails with `timed out waiting for ... to reload config`.
+- Do not mix sidecar and ambient pods of the same components in `STRICT` mode. A sidecar pod sends plain text to an ambient pod, and `ztunnel` rejects it with `explicitly denied by: istio-system/istio_converted_static_strict`. Remove the sidecars before you switch.
+
+
+# VMCluster
+
+`vminsert` and `vmselect` talk to `vmstorage` over a binary RPC protocol on ports `8400` and `8401`.
+If a Service port has no `appProtocol` and its name doesn't follow the [Istio naming scheme](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/),
+the sidecar [detects the protocol automatically](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/#automatic-protocol-selection).
+This detection can stall these connections, because the server waits for the client hello.
+`vmselect` and `vminsert` then fail sporadically with errors like:
+
+```
+503: error occured during search: cannot fetch query results from vmstorage nodes: cannot perform search on vmstorage vmstorage-demo-0.vmstorage-demo.vm:8401:
+cannot obtain connection from a pool: cannot perform "vmselect" handshake with server "vmstorage-demo-0.vmstorage-demo.vm:8401":
+cannot read success response after sending hello: cannot read message with size 2: read tcp4 10.244.2.4:56728->10.244.1.4:8401: i/o timeout; read only 0 bytes
+```
+
+```
+cannot dial storageNode "vmstorage-demo-0.vmstorage-demo.vm:8400": handshake error: cannot read success response after sending hello: ... i/o timeout; read only 0 bytes
+```
+
+The operator sets `appProtocol: tcp` on the `vminsert` and `vmselect` ports of the `vmstorage` Service by default, as well as on the `clusternative` ports of `vminsert` and `vmselect`. Other ports are left unchanged as they are not relying on protocol detection.
+
+Custom appProtocols can be set using `serviceSpec`:
+
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMCluster
+metadata:
+  name: demo
+  namespace: vm
+spec:
+  vmstorage:
+    serviceSpec:
+      useAsDefault: true
+      spec:
+        clusterIP: None
+        publishNotReadyAddresses: true
+        ports:
+          - name: http
+            port: 8482
+            targetPort: 8482
+            protocol: TCP
+          - name: vminsert
+            port: 8400
+            targetPort: 8400
+            protocol: TCP
+            appProtocol: tcp
+          - name: vmselect
+            port: 8401
+            targetPort: 8401
+            protocol: TCP
+            appProtocol: tcp
+```
+
+Restart `vminsert` and `vmselect` pods after the change, so they drop already pooled broken connections.
+
+With older operator versions, also set `appProtocol: tcp` on the optional `clusterNativeListenPort` of `vminsert` or `vmselect` using `serviceSpec`.
+
+# VMAuth and headless Services
+
+In sidecar mode, Envoy does not track the endpoints of a headless Service (`clusterIP: None`).
+It connects to the IP address the client has dialed, with no health checking or endpoint updates.
+The operator creates headless Services for `vmselect`, `vmstorage` and the storage and select components of `VLCluster` and `VTCluster`.
+
+`VMAuth` keeps idle keep-alive connections to its sidecar, and the sidecar binds each of them to the IP address it saw at connect time.
+When the backend pod restarts and gets a new IP, a pooled connection can keep pointing at the old one.
+The sidecar answers requests on it with `503 URX,UF` after a `connection_timeout` of about 30 seconds.
+`VMAuth` sees a valid HTTP response and keeps the connection.
+The stuck connection is picked again whenever the other connections are busy.
+As a result, about 1 request per minute fails for several minutes after the restart.
+It recovers only after the connection is idle for longer than `-idleConnTimeout` (50s by default) or after `VMAuth` is restarted.
+
+Route `VMAuth` to a regular `ClusterIP` Service instead. Envoy discovers its endpoints and drops old pods at once.
+Add an additional Service to the component and make the `VMUser` target use it:
+
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMCluster
+metadata:
+  name: demo
+  namespace: vm
+spec:
+  vmselect:
+    serviceSpec:
+      spec:
+        type: ClusterIP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMUser
+metadata:
+  name: demo
+  namespace: vm
+spec:
+  bearerToken: demo
+  targetRefs:
+    - crd:
+        kind: VMCluster/vmselect
+        name: demo
+        namespace: vm
+        useExtraService: true
+      paths: ["/select/0/prometheus/.*"]
+```
+
+The operator creates the `vmselect-demo-additional-service` Service and the `VMUser` points to it.
+`vmselect` pod IP changes no longer cause failed requests.
+
+
+# Scrape Istio metrics
 
 Istio exposes metrics from two places: the control plane (`istiod`) and the `istio-proxy` sidecar of every mesh pod.
 Both endpoints are plain text, so `VMAgent` scrapes them the same way in `PERMISSIVE` and `STRICT` mode.

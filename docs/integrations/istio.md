@@ -501,7 +501,36 @@ The stuck connection is picked again whenever the other connections are busy.
 As a result, about 1 request per minute fails for several minutes after the restart.
 It recovers only after the connection is idle for longer than `-idleConnTimeout` (50s by default) or after `VMAuth` is restarted.
 
-Route `VMAuth` to a regular `ClusterIP` Service instead. Envoy discovers its endpoints and drops old pods at once.
+There are two options to resolve this issue:
+* Set `Host` header for Envoy
+
+`Host` tells Envoy which HTTP Service VMAuth is calling, so that it would match it with `vmselect` service and route the request to the correct pod.
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMUser
+metadata:
+  name: demo
+  namespace: vm
+spec:
+  bearerToken: demo
+  targetRefs:
+    - crd:
+        kind: VMCluster/vmselect
+        name: demo
+        namespace: vm
+      paths: ["/select/0/prometheus/.*"]
+      discover_backend_ips: true
+      headers:
+        - "Host: vmselect-demo.vm.svc:8481"
+```
+
+This lets VMAuth balance requests across all `vmselect` pods it discovers.
+
+* Route `VMAuth` to a regular `ClusterIP` Service instead
+
+In this case, Envoy would take care of balancing requests across ready pods. When Istio updates the endpoint list, 
+Envoy stops sending new requests to removed pod IPs, even if VMAuth reuses envoy connections.
+
 Add an additional Service to the component and make the `VMUser` target use it:
 
 ```yaml
@@ -534,7 +563,6 @@ spec:
 
 The operator creates the `vmselect-demo-additional-service` Service and the `VMUser` points to it.
 `vmselect` pod IP changes no longer cause failed requests.
-
 
 # Scrape Istio metrics
 

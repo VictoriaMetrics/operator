@@ -431,15 +431,6 @@ kubectl label namespace vm istio.io/dataplane-mode=ambient;
 kubectl label namespace vm-operator istio.io/dataplane-mode=ambient;
 ```
 
-Pods keep running as before and need no restart or sidecar.
-The operator needs no special settings either:
-
-- `appProtocol` hints are not used. `ztunnel` proxies at Layer 4 and does not detect protocols, so `vminsert` and `vmselect` connect to `vmstorage` without handshake timeouts.
-- With a mesh-wide `STRICT` `PeerAuthentication`, `VMAgent` scrapes pod IPs over plain `http`: `ztunnel` wraps the traffic in mTLS. `serviceScrapeSpec` with `tlsConfig` and the `VMAgent` certificate patch from the strict policy are not needed.
-- `waitForConfigReload` on `VMAuth` works without a `PeerAuthentication` override, as long as the operator namespace is in the mesh. `ztunnel` rejects plain-text requests from namespaces outside the mesh in `STRICT` mode, and the reconcile fails with `timed out waiting for ... to reload config`.
-- Do not mix sidecar and ambient pods of the same components in `STRICT` mode. A sidecar pod sends plain text to an ambient pod, and `ztunnel` rejects it with `explicitly denied by: istio-system/istio_converted_static_strict`. Remove the sidecars before you switch.
-
-
 # VMCluster
 
 `vminsert` and `vmselect` talk to `vmstorage` over a binary RPC protocol on ports `8400` and `8401`.

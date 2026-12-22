@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -37,7 +38,9 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 		actions []k8stools.ClientAction
 		// vmAuthLBs are VMAuth write and read backends on every VMAuth update, checked if set
 		vmAuthLBs []string
-		err       error
+		// pqDrains is the number of waits for agent persistent queues to drain, checked if set
+		pqDrains *int
+		err      error
 	}
 
 	name := "test-dist"
@@ -52,7 +55,9 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 	f := func(args args, want want) {
 		synctest.Test(t, func(t *testing.T) {
 			mux := http.NewServeMux()
+			var pqPolls atomic.Int32
 			handler := func(w http.ResponseWriter, r *http.Request) {
+				pqPolls.Add(1)
 				fmt.Fprint(w, `vm_persistentqueue_bytes_pending{path="/tmp/vlagent-remotewrite-data/persistent-queue/1_EAA9B720E545C403", name="1:secret-url"} 0`)
 			}
 			mux.HandleFunc("/metrics", handler)
@@ -98,6 +103,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 			if args.preRun != nil {
 				args.preRun(ctx, fclient, args.cr)
 			}
+			pqPolls.Store(0)
 
 			rec := &vmAuthLBRecorder{Client: fclient}
 			err = CreateOrUpdate(ctx, args.cr, rec)
@@ -108,6 +114,10 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 			}
 			if want.vmAuthLBs != nil {
 				assert.Equal(t, want.vmAuthLBs, rec.lbs)
+			}
+			if want.pqDrains != nil {
+				// the fake metric reports an empty queue for a single agent pod, so every wait polls once
+				assert.Equal(t, int32(*want.pqDrains), pqPolls.Load(), "persistent queue drains")
 			}
 
 			if !assert.Equal(t, len(want.actions), len(fclient.Actions)) {
@@ -545,6 +555,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
 		},
+		pqDrains: ptr.To(0),
 		vmAuthLBs: []string{
 			"write=- read=" + vlClusterName.Name,
 			zoneLB,
@@ -583,6 +594,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
 		},
+		pqDrains: ptr.To(1),
 		vmAuthLBs: []string{
 			"write=" + vlAgentName.Name + " read=-",
 			zoneLB,
@@ -628,6 +640,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
 		},
+		pqDrains: ptr.To(1),
 		vmAuthLBs: []string{
 			"write=- read=-",
 			"write=" + vlAgentName.Name + " read=-",

@@ -324,8 +324,8 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 			return fmt.Errorf("zone=%s: failed to reconcile VMCluster=%s: %w", item, nsnCluster.String(), err)
 		}
 	case *vmv1beta1.VMSingle:
-		mode := zs.trafficModes[i]
-		newAcceptsWrites = mode != vmv1alpha1.VMDistributedTrafficModeReadOnly && mode != vmv1alpha1.VMDistributedTrafficModeMaintenance
+		// unlike VMCluster, VMSingle always accepts writes
+		newAcceptsWrites = true
 		nsnSingle := types.NamespacedName{Name: obj.Name, Namespace: obj.Namespace}
 		logger.WithContext(ctx).Info("reconciling VMSingle", "item", item, "name", nsnSingle)
 		if err := reconcile.VMSingle(ctx, rclient, obj, nil, &owner); err != nil {

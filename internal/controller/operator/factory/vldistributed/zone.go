@@ -325,13 +325,13 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 		return fmt.Errorf("zone=%s: failed to reconcile VLAgent=%s: %w", item, nsnAgent.String(), err)
 	}
 
-	mode := zs.trafficModes[i]
 	var newAcceptsWrites bool
 	switch obj := backend.obj.(type) {
 	case *vmv1.VLCluster:
 		newAcceptsWrites = obj.Spec.VLInsert != nil && ptr.Deref(obj.Spec.VLInsert.ReplicaCount, 1) > 0
 	case *vmv1.VLSingle:
-		newAcceptsWrites = mode != vmv1alpha1.VLDistributedTrafficModeReadOnly && mode != vmv1alpha1.VLDistributedTrafficModeMaintenance
+		// unlike VLCluster, VLSingle always accepts writes
+		newAcceptsWrites = true
 	}
 	// VLAgent update doesn't delay data for the backend, so there is nothing to wait for if only VLAgent has changes.
 	// Otherwise, wait for the queue only if there is something to restore in VMAuth LB.

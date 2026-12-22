@@ -387,7 +387,7 @@ func (zs *zones) needsDrainBeforeRestore(ctx context.Context, rclient client.Cli
 		}
 		return false, fmt.Errorf("cannot get VMAuth=%s: %w", nsn.String(), err)
 	}
-	return !podutil.HasTargetObjects(existing.Spec.DefaultTargetRefs, vmAuth.Spec.DefaultTargetRefs), nil
+	return !podutil.HasCRDTargetObjects(existing.Spec.DefaultTargetRefs, vmAuth.Spec.DefaultTargetRefs), nil
 }
 
 func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed, excludeIds ...int) error {

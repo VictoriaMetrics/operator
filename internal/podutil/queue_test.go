@@ -24,6 +24,14 @@ func TestIsPersistentQueueForURL(t *testing.T) {
 	// queue of another URL
 	f("/tmp/vmagent-remotewrite-data/persistent-queue/2_751AFE51C57CFA7C", vmCluster, false)
 
+	// query params and fragment don't affect the hash
+	f("/tmp/vmagent-remotewrite-data/persistent-queue/1_805578B8EE929AC6", vmCluster+"?extra_label=zone=a#fragment", true)
+
+	// custom -remoteWrite.tmpDataPath with underscores
+	f("/var/my_super_dir/persistent-queue/1_805578B8EE929AC6", vmCluster, true)
+	f("/var/my_super_dir/", vmCluster, false)
+	f("/var/my_805578B8EE929AC6", vmCluster, false)
+
 	f("/data/my_queue", vmCluster, false)
 	f("/data/queue", vmCluster, false)
 	f("", vmCluster, false)

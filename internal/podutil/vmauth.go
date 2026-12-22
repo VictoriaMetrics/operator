@@ -76,8 +76,9 @@ func vmAuthTargetRef(name, policy, kind string, paths []string, objects []metav1
 	return ref
 }
 
-// HasTargetObjects returns true if got contains all the objects referenced by want.
-func HasTargetObjects(got, want []vmv1beta1.TargetRef) bool {
+// HasCRDTargetObjects returns true if got contains all the objects referenced by CRD refs of want.
+// Static refs are ignored, since they don't reference any objects.
+func HasCRDTargetObjects(got, want []vmv1beta1.TargetRef) bool {
 	type key struct {
 		ref, kind string
 		object    vmv1beta1.NamespacedName

@@ -247,6 +247,7 @@ vm_persistentqueue_bytes_pending{path="/tmp/vmagent-remotewrite-data/persistent-
 		timeout  time.Duration
 		validate func()
 		errMsg   string
+		prevSpec *vmv1beta1.VMAgentSpec
 	}
 
 	f := func(o opts) {
@@ -315,6 +316,7 @@ vm_persistentqueue_bytes_pending{path="/tmp/vmagent-remotewrite-data/persistent-
 			vmagents: []*vmv1beta1.VMAgent{vmAgent},
 			backends: []vmBackend{{obj: backend}},
 		}
+		zs.prevAgentSpecs = []*vmv1beta1.VMAgentSpec{o.prevSpec}
 
 		ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 		defer cancel()
@@ -368,6 +370,32 @@ vm_persistentqueue_bytes_pending{path="/tmp/vmagent-remotewrite-data/persistent-
 		},
 		timeout: 500 * time.Millisecond,
 		errMsg:  "context deadline exceeded",
+	})
+
+	// -remoteWrite.queuePath is changed
+	backendURL := (&vmv1beta1.VMCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+		Spec:       vmv1beta1.VMClusterSpec{VMInsert: &vmv1beta1.VMInsert{}},
+	}).GetRemoteWriteURL()
+	callCount, value = 0, 100
+	f(opts{
+		handler: func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			fmt.Fprintf(w, "vm_persistentqueue_bytes_pending{path=\"/data/old\", name=\"1:secret-url\"} %d\n", value)
+			callCount++
+			value = 0
+		},
+		timeout: 4 * time.Second,
+		prevSpec: &vmv1beta1.VMAgentSpec{
+			RemoteWrite: []vmv1beta1.VMAgentRemoteWriteSpec{{URL: backendURL}},
+			ExtraArgs:   map[string]string{"remoteWrite.queuePath": "/data/old"},
+		},
+		validate: func() {
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Greater(t, callCount, 1)
+		},
 	})
 }
 
@@ -460,6 +488,7 @@ func TestZonesSorting(t *testing.T) {
 			hasChanges:   make([]bool, len(o.clusters)),
 			trafficModes: make([]vmv1alpha1.VMDistributedTrafficMode, len(o.clusters)),
 		}
+		zs.prevAgentSpecs = make([]*vmv1beta1.VMAgentSpec, len(o.clusters))
 		for i, c := range o.clusters {
 			zs.backends[i] = vmBackend{obj: c}
 			zs.vmagents[i] = &vmv1beta1.VMAgent{

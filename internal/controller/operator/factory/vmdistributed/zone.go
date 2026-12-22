@@ -38,11 +38,12 @@ type vmBackend struct {
 }
 
 type zones struct {
-	httpClient   *http.Client
-	vmagents     []*vmv1beta1.VMAgent
-	backends     []vmBackend
-	hasChanges   []bool
-	trafficModes []vmv1alpha1.VMDistributedTrafficMode
+	httpClient     *http.Client
+	vmagents       []*vmv1beta1.VMAgent
+	prevAgentSpecs []*vmv1beta1.VMAgentSpec
+	backends       []vmBackend
+	hasChanges     []bool
+	trafficModes   []vmv1alpha1.VMDistributedTrafficMode
 }
 
 func (zs *zones) Len() int { return len(zs.vmagents) }
@@ -72,6 +73,7 @@ func (zs *zones) Less(i, j int) bool {
 
 func (zs *zones) Swap(i, j int) {
 	zs.vmagents[i], zs.vmagents[j] = zs.vmagents[j], zs.vmagents[i]
+	zs.prevAgentSpecs[i], zs.prevAgentSpecs[j] = zs.prevAgentSpecs[j], zs.prevAgentSpecs[i]
 	zs.backends[i], zs.backends[j] = zs.backends[j], zs.backends[i]
 	zs.hasChanges[i], zs.hasChanges[j] = zs.hasChanges[j], zs.hasChanges[i]
 	zs.trafficModes[i], zs.trafficModes[j] = zs.trafficModes[j], zs.trafficModes[i]
@@ -104,11 +106,12 @@ func (zs *zones) singleObjects() []*vmv1beta1.VMSingle {
 // getZones builds desired zones
 func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistributed) (*zones, error) {
 	zs := &zones{
-		httpClient:   &http.Client{Timeout: httpTimeout},
-		vmagents:     make([]*vmv1beta1.VMAgent, len(cr.Spec.Zones)),
-		backends:     make([]vmBackend, len(cr.Spec.Zones)),
-		hasChanges:   make([]bool, len(cr.Spec.Zones)),
-		trafficModes: make([]vmv1alpha1.VMDistributedTrafficMode, len(cr.Spec.Zones)),
+		httpClient:     &http.Client{Timeout: httpTimeout},
+		vmagents:       make([]*vmv1beta1.VMAgent, len(cr.Spec.Zones)),
+		prevAgentSpecs: make([]*vmv1beta1.VMAgentSpec, len(cr.Spec.Zones)),
+		backends:       make([]vmBackend, len(cr.Spec.Zones)),
+		hasChanges:     make([]bool, len(cr.Spec.Zones)),
+		trafficModes:   make([]vmv1alpha1.VMDistributedTrafficMode, len(cr.Spec.Zones)),
 	}
 	isVMSingle := cr.Spec.BackendType == vmv1alpha1.VMDistributedBackendTypeVMSingle
 	for i := range cr.Spec.Zones {
@@ -198,6 +201,9 @@ func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistr
 		rclient.Scheme().Default(&vmAgent)
 		zs.hasChanges[i] = zs.hasChanges[i] || !equality.Semantic.DeepEqual(&vmAgent.Spec, &prevAgentSpec)
 		zs.vmagents[i] = &vmAgent
+		if !vmAgent.CreationTimestamp.IsZero() {
+			zs.prevAgentSpecs[i] = &prevAgentSpec
+		}
 	}
 
 	sort.Sort(zs)
@@ -421,7 +427,7 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 	nsnCluster := types.NamespacedName{Name: backendName, Namespace: zs.vmagents[clusterIdx].Namespace}
 	logger.WithContext(ctx).Info("ensuring persistent queues are drained", "name", nsnCluster.String())
 
-	pollMetrics := func(pctx context.Context, nsn types.NamespacedName, addr, customQueuePath string) error {
+	pollMetrics := func(pctx context.Context, nsn types.NamespacedName, addr string, customQueuePaths []string) error {
 		return wait.PollUntilContextCancel(pctx, interval, true, func(ctx context.Context) (done bool, err error) {
 			// Query each discovered ip. If any returns non-zero metric, continue polling.
 			var metrics map[string]map[string]float64
@@ -432,7 +438,7 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 			}
 			var found bool
 			for queuePath, v := range metrics[podutil.PersistentQueueMetricName] {
-				if !podutil.IsPersistentQueueForURL(queuePath, backendURL, customQueuePath) {
+				if !podutil.IsPersistentQueueForURL(queuePath, backendURL, customQueuePaths...) {
 					continue
 				}
 				found = true
@@ -461,12 +467,10 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 			Name:      vmAgent.Name,
 			Namespace: vmAgent.Namespace,
 		}
-		var customQueuePath string
-		for j, rw := range vmAgent.Spec.RemoteWrite {
-			if rw.URL == backendURL {
-				customQueuePath = podutil.RemoteWriteQueuePath(vmAgent.Spec.ExtraArgs, j)
-				break
-			}
+		// pods run the previous spec until VMAgent is updated, so -remoteWrite.queuePath is checked in both specs
+		customQueuePaths := []string{remoteWriteQueuePath(&vmAgent.Spec, backendURL)}
+		if i < len(zs.prevAgentSpecs) && zs.prevAgentSpecs[i] != nil {
+			customQueuePaths = append(customQueuePaths, remoteWriteQueuePath(zs.prevAgentSpecs[i], backendURL))
 		}
 		m := podutil.NewManager(ctx)
 		wg.Go(func() {
@@ -479,7 +483,7 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 					logger.WithContext(ctx).V(1).Info("start polling metrics from VMAgent instance", "url", addr, "name", nsn.String())
 					pctx := m.Add(addr)
 					wg.Go(func() {
-						if err := pollMetrics(pctx, nsn, addr, customQueuePath); err != nil {
+						if err := pollMetrics(pctx, nsn, addr, customQueuePaths); err != nil {
 							return
 						}
 						m.Stop(addr)
@@ -499,4 +503,13 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 	if ctx.Err() == nil {
 		logger.WithContext(ctx).Info("all persistent queues were drained", "name", nsnCluster.String())
 	}
+}
+
+func remoteWriteQueuePath(spec *vmv1beta1.VMAgentSpec, remoteWriteURL string) string {
+	for j, rw := range spec.RemoteWrite {
+		if rw.URL == remoteWriteURL {
+			return podutil.RemoteWriteQueuePath(spec.ExtraArgs, j)
+		}
+	}
+	return ""
 }

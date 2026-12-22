@@ -432,7 +432,7 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 			}
 			var found bool
 			for queuePath, v := range metricValues[podutil.PersistentQueueMetricName] {
-				if !podutil.IsPersistentQueueForURL(queuePath, backendURL, "") {
+				if !podutil.IsPersistentQueueForURL(queuePath, backendURL) {
 					continue
 				}
 				found = true

@@ -57,4 +57,9 @@ func TestRemoteWriteQueuePath(t *testing.T) {
 	f(map[string]string{"remoteWrite.tmpDataPath": "/tmp"}, 0, "")
 	f(map[string]string{"remoteWrite.queuePath": "/data/q1,/data/q2"}, 0, "/data/q1")
 	f(map[string]string{"remoteWrite.queuePath": "/data/q1,/data/q2"}, 1, "/data/q2")
+
+	// quoted paths
+	f(map[string]string{"remoteWrite.queuePath": `"/data/q1","/data/q2"`}, 1, "/data/q2")
+	f(map[string]string{"remoteWrite.queuePath": `'/data/q1,a',/data/q2`}, 0, "/data/q1,a")
+	f(map[string]string{"remoteWrite.queuePath": `'/data/q1,a',/data/q2`}, 1, "/data/q2")
 }

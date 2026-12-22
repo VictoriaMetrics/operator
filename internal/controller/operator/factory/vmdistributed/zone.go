@@ -421,7 +421,7 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 	nsnCluster := types.NamespacedName{Name: backendName, Namespace: zs.vmagents[clusterIdx].Namespace}
 	logger.WithContext(ctx).Info("ensuring persistent queues are drained", "name", nsnCluster.String())
 
-	pollMetrics := func(pctx context.Context, nsn types.NamespacedName, addr string) error {
+	pollMetrics := func(pctx context.Context, nsn types.NamespacedName, addr, customQueuePath string) error {
 		return wait.PollUntilContextCancel(pctx, interval, true, func(ctx context.Context) (done bool, err error) {
 			// Query each discovered ip. If any returns non-zero metric, continue polling.
 			var metrics map[string]map[string]float64
@@ -432,7 +432,7 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 			}
 			var found bool
 			for queuePath, v := range metrics[podutil.PersistentQueueMetricName] {
-				if !podutil.IsPersistentQueueForURL(queuePath, backendURL) {
+				if !podutil.IsPersistentQueueForURL(queuePath, backendURL, customQueuePath) {
 					continue
 				}
 				found = true
@@ -461,6 +461,13 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 			Name:      vmAgent.Name,
 			Namespace: vmAgent.Namespace,
 		}
+		var customQueuePath string
+		for j, rw := range vmAgent.Spec.RemoteWrite {
+			if rw.URL == backendURL {
+				customQueuePath = podutil.RemoteWriteQueuePath(vmAgent.Spec.ExtraArgs, j)
+				break
+			}
+		}
 		m := podutil.NewManager(ctx)
 		wg.Go(func() {
 			wait.UntilWithContext(m.Ctx(), func(ctx context.Context) {
@@ -472,7 +479,7 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 					logger.WithContext(ctx).V(1).Info("start polling metrics from VMAgent instance", "url", addr, "name", nsn.String())
 					pctx := m.Add(addr)
 					wg.Go(func() {
-						if err := pollMetrics(pctx, nsn, addr); err != nil {
+						if err := pollMetrics(pctx, nsn, addr, customQueuePath); err != nil {
 							return
 						}
 						m.Stop(addr)

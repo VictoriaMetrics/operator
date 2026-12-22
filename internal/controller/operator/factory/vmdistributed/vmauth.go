@@ -1,8 +1,6 @@
 package vmdistributed
 
 import (
-	"slices"
-
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
@@ -30,7 +28,16 @@ func vmAgentTargetRef(vmAgents []*vmv1beta1.VMAgent, owner *metav1.OwnerReferenc
 	return podutil.VMAuthWriteTargetRef(objects, "VMAgent", []string{"/insert/.+", "/api/v1/write"}, owner, excludeIds...)
 }
 
-func buildVMAuthLB(cr *vmv1alpha1.VMDistributed, zs *zones, excludeIds ...int) *vmv1beta1.VMAuth {
+// zoneExclusion defines zone components excluded from VMAuth LB
+type zoneExclusion struct {
+	idx int
+	// read excludes the zone backend from the read list
+	read bool
+	// write excludes the zone VMAgent from the write list
+	write bool
+}
+
+func buildVMAuthLB(cr *vmv1alpha1.VMDistributed, zs *zones, exclusions ...zoneExclusion) *vmv1beta1.VMAuth {
 	if !ptr.Deref(cr.Spec.VMAuth.Enabled, true) || build.IsControllerDisabled("VMAuth") {
 		return nil
 	}
@@ -42,8 +49,15 @@ func buildVMAuthLB(cr *vmv1alpha1.VMDistributed, zs *zones, excludeIds ...int) *
 		},
 		Spec: *cr.Spec.VMAuth.Spec.DeepCopy(),
 	}
-	writeExcludeIds := slices.Clone(excludeIds)
-	readExcludeIds := slices.Clone(excludeIds)
+	var writeExcludeIds, readExcludeIds []int
+	for _, e := range exclusions {
+		if e.read {
+			readExcludeIds = append(readExcludeIds, e.idx)
+		}
+		if e.write {
+			writeExcludeIds = append(writeExcludeIds, e.idx)
+		}
+	}
 	for i, mode := range zs.trafficModes {
 		switch mode {
 		case vmv1alpha1.VMDistributedTrafficModeReadOnly:

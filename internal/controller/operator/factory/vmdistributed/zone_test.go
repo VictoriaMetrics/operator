@@ -123,9 +123,7 @@ func TestGetZones(t *testing.T) {
 		},
 	})
 
-	// prevAcceptsWrites for VMSingle is based on CreationTimestamp, not desired traffic mode.
-	// A zone already in maintenance/read-only mode should still have prevAcceptsWrites=true if
-	// the VMSingle already existed, so that the VMAgent PQ is drained before LB exclusion.
+	// zones with a new VMSingle are sorted before zones with an existing one, regardless of traffic mode
 	f(opts{
 		cr: &vmv1alpha1.VMDistributed{
 			ObjectMeta: metav1.ObjectMeta{
@@ -159,11 +157,10 @@ func TestGetZones(t *testing.T) {
 		},
 		validate: func(cr *vmv1alpha1.VMDistributed, zs *zones) {
 			// After sorting: zone-b (zero TS, new) sorts before zone-a (existing).
-			// Index 0 = zone-b (new): prevAcceptsWrites must be false.
-			// Index 1 = zone-a (existing, maintenance): prevAcceptsWrites must be true —
-			// traffic mode must NOT suppress PQ drain for an already-existing VMSingle.
-			assert.False(t, zs.backends[0].prevAccepts, "new VMSingle must not trigger PQ drain")
-			assert.True(t, zs.backends[1].prevAccepts, "existing VMSingle in maintenance must still drain PQ")
+			assert.Equal(t, "dist-zone-b", zs.backends[0].obj.GetName())
+			assert.True(t, zs.backends[0].obj.GetCreationTimestamp().Time.IsZero(), "zone-b VMSingle must be new")
+			assert.Equal(t, "dist-zone-a", zs.backends[1].obj.GetName())
+			assert.False(t, zs.backends[1].obj.GetCreationTimestamp().Time.IsZero(), "zone-a VMSingle must exist")
 		},
 	})
 
@@ -233,7 +230,7 @@ func TestGetZones_PreservesExistingShardCount(t *testing.T) {
 	zs2, err := getZones(ctx, rclient2, cr)
 	assert.NoError(t, err)
 
-	assert.False(t, zs2.hasChanges[0], "defaulted shardCount must not be reported as a spec change")
+	assert.False(t, zs2.hasChanges(0), "defaulted shardCount must not be reported as a spec change")
 	assert.Equal(t, ptr.To[int32](1), zs2.vmagents[0].Spec.ShardCount, "existing shardCount must be preserved, not reset to nil")
 }
 
@@ -414,11 +411,12 @@ func TestNeedsDrainBeforeRestore(t *testing.T) {
 		cr := &vmv1alpha1.VMDistributed{ObjectMeta: metav1.ObjectMeta{Name: "dist", Namespace: "default"}}
 		cr.Spec.VMAuth.Enabled = ptr.To(!o.disabled)
 		zs := &zones{
-			hasChanges:   []bool{false, false},
-			trafficModes: []vmv1alpha1.VMDistributedTrafficMode{o.trafficMode, ""},
+			backendChanges: []bool{false, false},
+			agentChanges:   []bool{false, false},
+			trafficModes:   []vmv1alpha1.VMDistributedTrafficMode{o.trafficMode, ""},
 		}
 		if o.hasChanges != nil {
-			zs.hasChanges = o.hasChanges
+			zs.backendChanges = o.hasChanges
 		}
 		for _, name := range []string{"zone-a", "zone-b"} {
 			meta := metav1.ObjectMeta{
@@ -432,10 +430,10 @@ func TestNeedsDrainBeforeRestore(t *testing.T) {
 		}
 		var objects []runtime.Object
 		if !o.skipVMAuth && !o.disabled {
-			var excluded []int
+			var excluded []zoneExclusion
 			for i := range zs.backends {
 				if !slices.Contains(o.routed, i) {
-					excluded = append(excluded, i)
+					excluded = append(excluded, zoneExclusion{idx: i, read: true, write: true})
 				}
 			}
 			objects = append(objects, buildVMAuthLB(cr, zs, excluded...))
@@ -474,19 +472,21 @@ func TestZonesSorting(t *testing.T) {
 	now := metav1.Now()
 
 	type opts struct {
-		clusters   []*vmv1beta1.VMCluster
-		hasChanges []bool
-		wantNames  []string
-		validate   func(*zones)
+		clusters       []*vmv1beta1.VMCluster
+		backendChanges []bool
+		agentChanges   []bool
+		wantNames      []string
+		validate       func(*zones)
 	}
 
 	f := func(o opts) {
 		t.Helper()
 		zs := &zones{
-			backends:     make([]vmBackend, len(o.clusters)),
-			vmagents:     make([]*vmv1beta1.VMAgent, len(o.clusters)),
-			hasChanges:   make([]bool, len(o.clusters)),
-			trafficModes: make([]vmv1alpha1.VMDistributedTrafficMode, len(o.clusters)),
+			backends:       make([]vmBackend, len(o.clusters)),
+			vmagents:       make([]*vmv1beta1.VMAgent, len(o.clusters)),
+			backendChanges: make([]bool, len(o.clusters)),
+			agentChanges:   make([]bool, len(o.clusters)),
+			trafficModes:   make([]vmv1alpha1.VMDistributedTrafficMode, len(o.clusters)),
 		}
 		zs.prevAgentSpecs = make([]*vmv1beta1.VMAgentSpec, len(o.clusters))
 		for i, c := range o.clusters {
@@ -495,8 +495,11 @@ func TestZonesSorting(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: c.Name},
 			}
 		}
-		if o.hasChanges != nil {
-			zs.hasChanges = o.hasChanges
+		if o.backendChanges != nil {
+			zs.backendChanges = o.backendChanges
+		}
+		if o.agentChanges != nil {
+			zs.agentChanges = o.agentChanges
 		}
 		sort.Sort(zs)
 		names := make([]string, len(zs.backends))
@@ -634,7 +637,7 @@ func TestZonesSorting(t *testing.T) {
 		wantNames: []string{"zone-failed", "zone-new", "zone-operational-gen5", "zone-operational-gen1"},
 	})
 
-	// swap keeps vmagents and hasChanges in sync
+	// swap keeps vmagents and changes in sync
 	f(opts{
 		clusters: []*vmv1beta1.VMCluster{
 			{
@@ -646,13 +649,16 @@ func TestZonesSorting(t *testing.T) {
 				Status:     vmv1beta1.VMClusterStatus{StatusMetadata: vmv1beta1.StatusMetadata{UpdateStatus: vmv1beta1.UpdateStatusOperational}},
 			},
 		},
-		hasChanges: []bool{true, false},
-		wantNames:  []string{"zone-a", "zone-b"},
+		backendChanges: []bool{true, false},
+		agentChanges:   []bool{false, true},
+		wantNames:      []string{"zone-a", "zone-b"},
 		validate: func(zs *zones) {
 			assert.Equal(t, zs.backends[0].obj.GetName(), zs.vmagents[0].Name)
 			assert.Equal(t, zs.backends[1].obj.GetName(), zs.vmagents[1].Name)
-			assert.False(t, zs.hasChanges[0])
-			assert.True(t, zs.hasChanges[1])
+			assert.False(t, zs.backendChanges[0])
+			assert.True(t, zs.backendChanges[1])
+			assert.True(t, zs.agentChanges[0])
+			assert.False(t, zs.agentChanges[1])
 		},
 	})
 

@@ -169,23 +169,30 @@ func TestBuildVMAuthLBZoneOrder(t *testing.T) {
 	type opts struct {
 		clusters         []*vmv1beta1.VMCluster
 		agents           []*vmv1beta1.VMAgent
-		excludeIds       []int
+		exclusions       []zoneExclusion
 		wantClusterNames []string
+		wantAgentNames   []string
 	}
 
 	f := func(o opts) {
 		t.Helper()
-		vmAuth := buildVMAuthLB(cr, newTestLBZones(o.agents, o.clusters, nil), o.excludeIds...)
+		vmAuth := buildVMAuthLB(cr, newTestLBZones(o.agents, o.clusters, nil), o.exclusions...)
 		assert.NotNil(t, vmAuth)
 		assert.Len(t, vmAuth.Spec.DefaultTargetRefs, 2)
 
-		readRef := vmAuth.Spec.DefaultTargetRefs[1]
+		writeRef, readRef := vmAuth.Spec.DefaultTargetRefs[0], vmAuth.Spec.DefaultTargetRefs[1]
 
 		var gotClusterNames []string
 		for _, nsn := range readRef.CRD.Objects {
 			gotClusterNames = append(gotClusterNames, nsn.Name)
 		}
 		assert.Equal(t, o.wantClusterNames, gotClusterNames)
+
+		var gotAgentNames []string
+		for _, nsn := range writeRef.CRD.Objects {
+			gotAgentNames = append(gotAgentNames, nsn.Name)
+		}
+		assert.Equal(t, o.wantAgentNames, gotAgentNames)
 	}
 
 	// clusters: oldest generations first
@@ -201,22 +208,45 @@ func TestBuildVMAuthLBZoneOrder(t *testing.T) {
 			makeAgent("zone-gen1"),
 		},
 		wantClusterNames: []string{"zone-gen1", "zone-gen3", "zone-gen5"},
+		wantAgentNames:   []string{"zone-gen5", "zone-gen3", "zone-gen1"},
 	})
 
-	// exclude a zone
+	clusters := []*vmv1beta1.VMCluster{
+		makeCluster("zone-gen5", 5),
+		makeCluster("zone-gen3", 3),
+		makeCluster("zone-gen1", 1),
+	}
+	agents := []*vmv1beta1.VMAgent{
+		makeAgent("zone-gen5"),
+		makeAgent("zone-gen3"),
+		makeAgent("zone-gen1"),
+	}
+
+	// exclude a zone from reads and writes
 	f(opts{
-		clusters: []*vmv1beta1.VMCluster{
-			makeCluster("zone-gen5", 5),
-			makeCluster("zone-gen3", 3),
-			makeCluster("zone-gen1", 1),
-		},
-		agents: []*vmv1beta1.VMAgent{
-			makeAgent("zone-gen5"),
-			makeAgent("zone-gen3"),
-			makeAgent("zone-gen1"),
-		},
-		excludeIds:       []int{1},
+		clusters:         clusters,
+		agents:           agents,
+		exclusions:       []zoneExclusion{{idx: 1, read: true, write: true}},
 		wantClusterNames: []string{"zone-gen1", "zone-gen5"},
+		wantAgentNames:   []string{"zone-gen5", "zone-gen1"},
+	})
+
+	// exclude a zone backend from reads only
+	f(opts{
+		clusters:         clusters,
+		agents:           agents,
+		exclusions:       []zoneExclusion{{idx: 1, read: true}},
+		wantClusterNames: []string{"zone-gen1", "zone-gen5"},
+		wantAgentNames:   []string{"zone-gen5", "zone-gen3", "zone-gen1"},
+	})
+
+	// exclude a zone VMAgent from writes only
+	f(opts{
+		clusters:         clusters,
+		agents:           agents,
+		exclusions:       []zoneExclusion{{idx: 1, write: true}},
+		wantClusterNames: []string{"zone-gen1", "zone-gen3", "zone-gen5"},
+		wantAgentNames:   []string{"zone-gen5", "zone-gen1"},
 	})
 }
 

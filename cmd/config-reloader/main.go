@@ -57,6 +57,10 @@ var (
 		"resync-interval", 0, "interval for force resync of the last configuration")
 	webhookMethod = flag.String(
 		"webhook-method", "GET", "the HTTP method url to use to send the webhook")
+	reloadTimeout = flag.Duration(
+		"reload-timeout", 30*time.Second, "timeout for reload requests")
+	reloadRetryMaxBackoff = flag.Duration(
+		"reload-retry-max-backoff", 30*time.Second, "maximum backoff interval between reload retries.")
 
 	tlsCaFile = flag.String("reload.tlsCAFile", "",
 		"Optional path to client-side TLS CA file to use when connecting to -reload-url")
@@ -165,12 +169,10 @@ func main() {
 	logger.Infof("config-reloader stopped")
 }
 
-var connTimeout = 10 * time.Second
-
 func buildHTTPClient() *http.Client {
 	t := (http.DefaultTransport.(*http.Transport)).Clone()
 	d := &net.Dialer{
-		Timeout: connTimeout,
+		Timeout: *reloadTimeout,
 	}
 	t.TLSClientConfig = &tls.Config{
 		InsecureSkipVerify: *tlsInsecureSkipVerify,
@@ -222,7 +224,7 @@ func buildHTTPClient() *http.Client {
 	}
 
 	return &http.Client{
-		Timeout:   connTimeout,
+		Timeout:   *reloadTimeout,
 		Transport: t,
 	}
 }
@@ -271,7 +273,6 @@ func (r *reloader) reload(ctx context.Context) error {
 
 var (
 	reloadRetryInitialBackoff = time.Second
-	reloadRetryMaxBackoff     = 30 * time.Second
 )
 
 func (c *cfgWatcher) start(ctx context.Context) {
@@ -302,7 +303,7 @@ func (c *cfgWatcher) start(ctx context.Context) {
 				case <-ctx.Done():
 					return
 				}
-				backoff = min(backoff*2, reloadRetryMaxBackoff)
+				backoff = min(backoff*2, *reloadRetryMaxBackoff)
 			}
 			configLastReloadSuccess.Set(1)
 			configLastOkReloadTime.Set(uint64(time.Now().Unix()))

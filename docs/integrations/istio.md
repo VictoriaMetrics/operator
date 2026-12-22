@@ -340,7 +340,8 @@ so the sidecar doesn't try to parse the encrypted stream as HTTP.
 `vminsert` and `vmselect` talk to `vmstorage` over a binary RPC protocol on ports `8400` and `8401`.
 If a Service port has no `appProtocol` and its name doesn't follow the [Istio naming scheme](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/),
 the sidecar [detects the protocol automatically](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/#automatic-protocol-selection).
-This detection can stall these connections, because the server waits for the client hello.
+The client sends a short hello message first and waits for the reply. The sidecar may hold this message while it detects the protocol,
+so `vmstorage` never receives it and the handshake fails after `-rpc.handshakeTimeout` (5s by default).
 `vmselect` and `vminsert` then fail sporadically with errors like:
 
 ```
@@ -353,9 +354,9 @@ cannot read success response after sending hello: cannot read message with size 
 cannot dial storageNode "vmstorage-demo-0.vmstorage-demo.vm:8400": handshake error: cannot read success response after sending hello: ... i/o timeout; read only 0 bytes
 ```
 
-The operator sets `appProtocol: tcp` on the `vminsert` and `vmselect` ports of the `vmstorage` Service by default, as well as on the `clusternative` ports of `vminsert` and `vmselect`. Other ports are left unchanged as they are not relying on protocol detection.
+The operator sets `appProtocol: tcp` on the `vminsert` and `vmselect` ports of the `vmstorage` Service by default, as well as on the `clusternative` ports of `vminsert` and `vmselect`. Other ports carry HTTP, or text protocols where the client keeps sending data, so protocol detection does not stall them.
 
-Custom appProtocols can be set using `serviceSpec`:
+Operator v0.76.0 and earlier don't set these hints. With these versions, set `appProtocol: tcp` with `serviceSpec`, including the `clusterNativeListenPort` of `vminsert` or `vmselect` if it is used:
 
 ```yaml
 apiVersion: operator.victoriametrics.com/v1beta1
@@ -387,9 +388,7 @@ spec:
             appProtocol: tcp
 ```
 
-Restart `vminsert` and `vmselect` pods after the change, so they drop already pooled broken connections.
-
-With older operator versions, also set `appProtocol: tcp` on the optional `clusterNativeListenPort` of `vminsert` or `vmselect` using `serviceSpec`.
+A restart is not required: Istio applies the Service change to the running sidecars, and new connections skip protocol detection. If handshake errors continue, restart the `vminsert` and `vmselect` pods.
 
 <!-- TODO: ## Strict policy -->
 <!-- TODO: ## Scrape Istio metrics -->

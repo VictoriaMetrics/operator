@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -339,7 +340,17 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 	case *vmv1.VLSingle:
 		newAcceptsWrites = mode != vmv1alpha1.VLDistributedTrafficModeReadOnly && mode != vmv1alpha1.VLDistributedTrafficModeMaintenance
 	}
+	// Wait for the queue only if there is something to restore in VMAuth LB.
+	// This code runs on every periodic reconcile, so an unconditional wait would block it for up to readyTimeout
+	// while any zone has pending data, e.g. after an outage, even if there is nothing to update.
+	var needsDrain bool
 	if newAcceptsWrites {
+		var err error
+		if needsDrain, err = zs.needsDrainBeforeRestore(ctx, rclient, cr); err != nil {
+			return fmt.Errorf("zone=%s: %w", item, err)
+		}
+	}
+	if needsDrain {
 		// wait for empty persistent queue before restoring in LB
 		zs.waitForEmptyPQ(ctx, rclient, defaultMetricsCheckInterval, i)
 		if ctx.Err() != nil {
@@ -353,6 +364,30 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 	}
 
 	return nil
+}
+
+// needsDrainBeforeRestore returns whether persistent queues must be drained before updating VMAuth LB.
+// It returns false if no zones have changes and there is no zone to restore:
+// all of them already receive traffic, or VMAuth is disabled or missing.
+func (zs *zones) needsDrainBeforeRestore(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed) (bool, error) {
+	if slices.Contains(zs.hasChanges, true) {
+		return true, nil
+	}
+	vmAuth := buildVMAuthLB(cr, zs)
+	if vmAuth == nil {
+		return false, nil
+	}
+	nsn := types.NamespacedName{Name: vmAuth.Name, Namespace: vmAuth.Namespace}
+	var existing vmv1beta1.VMAuth
+	if err := rclient.Get(ctx, nsn, &existing); err != nil {
+		if k8serrors.IsNotFound(err) {
+			// vmauth could be deleted by mistake or has just been enabled,
+			// create it without waiting for persistent queues to drain
+			return false, nil
+		}
+		return false, fmt.Errorf("cannot get VMAuth=%s: %w", nsn.String(), err)
+	}
+	return !podutil.HasCRDTargetObjects(existing.Spec.DefaultTargetRefs, vmAuth.Spec.DefaultTargetRefs), nil
 }
 
 func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed, excludeIds ...int) error {
@@ -375,7 +410,7 @@ func isVMAuthEnabled(cr *vmv1alpha1.VLDistributed) bool {
 }
 
 var vlAgentQueueMetricQueries = []podutil.MetricQuery{
-	{Name: vlAgentQueueMetricName, Dimension: "url"},
+	{Name: podutil.PersistentQueueMetricName, Dimension: podutil.PersistentQueueMetricLabel},
 }
 
 func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, interval time.Duration, clusterIdx int) {
@@ -395,14 +430,21 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 				logger.WithContext(ctx).Error(err, "attempt to get metrics failed", "url", addr, "name", nsn.String())
 				return false, nil
 			}
-			for u, v := range metricValues[vlAgentQueueMetricName] {
-				if u != backendURL {
+			var found bool
+			for queuePath, v := range metricValues[podutil.PersistentQueueMetricName] {
+				if !podutil.IsPersistentQueueForURL(queuePath, backendURL) {
 					continue
 				}
+				found = true
 				if v > 0 {
 					logger.WithContext(ctx).V(1).Info("persistent queue on VLAgent instance is not ready", "url", addr, "name", nsn.String(), "size", v)
 					return false, nil
 				}
+			}
+			if !found {
+				// it could be expected if the agent doesn't write to the new zone yet
+				logger.WithContext(ctx).Info("VLAgent instance has no persistent queue for the given backend, skip waiting for it", "url", addr, "name", nsn.String(), "backendURL", backendURL)
+				return true, nil
 			}
 			logger.WithContext(ctx).V(1).Info("all persistent queues on VLAgent for given backend were drained", "url", addr, "name", nsn.String())
 			return true, nil

@@ -48,7 +48,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			mux := http.NewServeMux()
 			handler := func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprintf(w, `%s{url="http://vminsert-test-dist-zone-1.default.svc:8480/insert/multitenant/prometheus/api/v1/write"} 0`, vmAgentQueueMetricName)
+				fmt.Fprint(w, `vm_persistentqueue_bytes_pending{path="/tmp/vmagent-remotewrite-data/persistent-queue/1_19F3EC170A0DA31A", name="1:secret-url"} 0`)
 			}
 			mux.HandleFunc("/metrics", handler)
 			ts := httptest.NewServer(mux)
@@ -310,6 +310,9 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 			// reconcile VMAgent
 			{Verb: "Get", Kind: "VMAgent", Resource: vmAgentName},
 			{Verb: "Get", Kind: "VMAgent", Resource: vmAgentName},
+
+			// check if zone must be restored in VMAuth
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
 
 			// reconcile VMAuth
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -37,11 +38,12 @@ type vmBackend struct {
 }
 
 type zones struct {
-	httpClient   *http.Client
-	vmagents     []*vmv1beta1.VMAgent
-	backends     []vmBackend
-	hasChanges   []bool
-	trafficModes []vmv1alpha1.VMDistributedTrafficMode
+	httpClient     *http.Client
+	vmagents       []*vmv1beta1.VMAgent
+	prevAgentSpecs []*vmv1beta1.VMAgentSpec
+	backends       []vmBackend
+	hasChanges     []bool
+	trafficModes   []vmv1alpha1.VMDistributedTrafficMode
 }
 
 func (zs *zones) Len() int { return len(zs.vmagents) }
@@ -71,6 +73,7 @@ func (zs *zones) Less(i, j int) bool {
 
 func (zs *zones) Swap(i, j int) {
 	zs.vmagents[i], zs.vmagents[j] = zs.vmagents[j], zs.vmagents[i]
+	zs.prevAgentSpecs[i], zs.prevAgentSpecs[j] = zs.prevAgentSpecs[j], zs.prevAgentSpecs[i]
 	zs.backends[i], zs.backends[j] = zs.backends[j], zs.backends[i]
 	zs.hasChanges[i], zs.hasChanges[j] = zs.hasChanges[j], zs.hasChanges[i]
 	zs.trafficModes[i], zs.trafficModes[j] = zs.trafficModes[j], zs.trafficModes[i]
@@ -103,11 +106,12 @@ func (zs *zones) singleObjects() []*vmv1beta1.VMSingle {
 // getZones builds desired zones
 func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistributed) (*zones, error) {
 	zs := &zones{
-		httpClient:   &http.Client{Timeout: httpTimeout},
-		vmagents:     make([]*vmv1beta1.VMAgent, len(cr.Spec.Zones)),
-		backends:     make([]vmBackend, len(cr.Spec.Zones)),
-		hasChanges:   make([]bool, len(cr.Spec.Zones)),
-		trafficModes: make([]vmv1alpha1.VMDistributedTrafficMode, len(cr.Spec.Zones)),
+		httpClient:     &http.Client{Timeout: httpTimeout},
+		vmagents:       make([]*vmv1beta1.VMAgent, len(cr.Spec.Zones)),
+		prevAgentSpecs: make([]*vmv1beta1.VMAgentSpec, len(cr.Spec.Zones)),
+		backends:       make([]vmBackend, len(cr.Spec.Zones)),
+		hasChanges:     make([]bool, len(cr.Spec.Zones)),
+		trafficModes:   make([]vmv1alpha1.VMDistributedTrafficMode, len(cr.Spec.Zones)),
 	}
 	isVMSingle := cr.Spec.BackendType == vmv1alpha1.VMDistributedBackendTypeVMSingle
 	for i := range cr.Spec.Zones {
@@ -197,6 +201,9 @@ func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistr
 		rclient.Scheme().Default(&vmAgent)
 		zs.hasChanges[i] = zs.hasChanges[i] || !equality.Semantic.DeepEqual(&vmAgent.Spec, &prevAgentSpec)
 		zs.vmagents[i] = &vmAgent
+		if !vmAgent.CreationTimestamp.IsZero() {
+			zs.prevAgentSpecs[i] = &prevAgentSpec
+		}
 	}
 
 	sort.Sort(zs)
@@ -342,7 +349,19 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 		return fmt.Errorf("zone=%s: failed to reconcile VMAgent=%s: %w", item, nsnAgent.String(), err)
 	}
 
+	// Wait for the queue only if there is something to restore in VMAuth LB.
+	// This code runs on every periodic reconcile, so an unconditional wait would block it for up to readyTimeout
+	// while any zone has pending data, e.g. after an outage, even if there is nothing to update.
+	// Checking zone changes alone isn't enough: if the previous rollout failed after applying the spec,
+	// there are no changes left, but the zone is still excluded from VMAuth LB.
+	var needsDrain bool
 	if newAcceptsWrites {
+		var err error
+		if needsDrain, err = zs.needsDrainBeforeRestore(ctx, rclient, cr); err != nil {
+			return fmt.Errorf("zone=%s: %w", item, err)
+		}
+	}
+	if needsDrain {
 		// wait for empty persistent queue before restoring in LB
 		zs.waitForEmptyPQ(ctx, rclient, defaultMetricsCheckInterval, i)
 		if ctx.Err() != nil {
@@ -358,6 +377,30 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 	return nil
 }
 
+// needsDrainBeforeRestore returns whether persistent queues must be drained before updating VMAuth LB.
+// It returns false if no zones have changes and there is no zone to restore:
+// all of them already receive traffic, or VMAuth is disabled or missing.
+func (zs *zones) needsDrainBeforeRestore(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistributed) (bool, error) {
+	if slices.Contains(zs.hasChanges, true) {
+		return true, nil
+	}
+	vmAuth := buildVMAuthLB(cr, zs)
+	if vmAuth == nil {
+		return false, nil
+	}
+	nsn := types.NamespacedName{Name: vmAuth.Name, Namespace: vmAuth.Namespace}
+	var existing vmv1beta1.VMAuth
+	if err := rclient.Get(ctx, nsn, &existing); err != nil {
+		if k8serrors.IsNotFound(err) {
+			// vmauth could be deleted by mistake or has just been enabled,
+			// create it without waiting for persistent queues to drain
+			return false, nil
+		}
+		return false, fmt.Errorf("cannot get VMAuth=%s: %w", nsn.String(), err)
+	}
+	return !podutil.HasCRDTargetObjects(existing.Spec.DefaultTargetRefs, vmAuth.Spec.DefaultTargetRefs), nil
+}
+
 func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistributed, excludeIds ...int) error {
 	owner := cr.AsOwner()
 	if !ptr.Deref(cr.Spec.VMAuth.Enabled, true) {
@@ -371,7 +414,7 @@ func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1al
 }
 
 var vmAgentQueueMetricQueries = []podutil.MetricQuery{
-	{Name: vmAgentQueueMetricName, Dimension: "url"},
+	{Name: podutil.PersistentQueueMetricName, Dimension: podutil.PersistentQueueMetricLabel},
 }
 
 func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, interval time.Duration, clusterIdx int) {
@@ -384,7 +427,7 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 	nsnCluster := types.NamespacedName{Name: backendName, Namespace: zs.vmagents[clusterIdx].Namespace}
 	logger.WithContext(ctx).Info("ensuring persistent queues are drained", "name", nsnCluster.String())
 
-	pollMetrics := func(pctx context.Context, nsn types.NamespacedName, addr string) error {
+	pollMetrics := func(pctx context.Context, nsn types.NamespacedName, addr string, customQueuePaths []string) error {
 		return wait.PollUntilContextCancel(pctx, interval, true, func(ctx context.Context) (done bool, err error) {
 			// Query each discovered ip. If any returns non-zero metric, continue polling.
 			var metrics map[string]map[string]float64
@@ -393,14 +436,21 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 				// Treat fetch errors as transient -> not ready, continue polling.
 				return false, nil
 			}
-			for u, v := range metrics[vmAgentQueueMetricName] {
-				if u != backendURL {
+			var found bool
+			for queuePath, v := range metrics[podutil.PersistentQueueMetricName] {
+				if !podutil.IsPersistentQueueForURL(queuePath, backendURL, customQueuePaths...) {
 					continue
 				}
+				found = true
 				if v > 0 {
 					logger.WithContext(ctx).V(1).Info("persistent queue on VMAgent instance is not ready", "url", addr, "name", nsn.String(), "size", v)
 					return false, nil
 				}
+			}
+			if !found {
+				// it could be expected if the agent doesn't write to the new zone yet
+				logger.WithContext(ctx).Info("VMAgent instance has no persistent queue for the given backend, skip waiting for it", "url", addr, "name", nsn.String(), "backendURL", backendURL)
+				return true, nil
 			}
 			logger.WithContext(ctx).V(1).Info("all persistent queues on VMAgent for given cluster were drained", "url", addr, "name", nsn.String())
 			return true, nil
@@ -417,6 +467,11 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 			Name:      vmAgent.Name,
 			Namespace: vmAgent.Namespace,
 		}
+		// pods run the previous spec until VMAgent is updated, so -remoteWrite.queuePath is checked in both specs
+		customQueuePaths := []string{remoteWriteQueuePath(&vmAgent.Spec, backendURL)}
+		if i < len(zs.prevAgentSpecs) && zs.prevAgentSpecs[i] != nil {
+			customQueuePaths = append(customQueuePaths, remoteWriteQueuePath(zs.prevAgentSpecs[i], backendURL))
+		}
 		m := podutil.NewManager(ctx)
 		wg.Go(func() {
 			wait.UntilWithContext(m.Ctx(), func(ctx context.Context) {
@@ -428,7 +483,7 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 					logger.WithContext(ctx).V(1).Info("start polling metrics from VMAgent instance", "url", addr, "name", nsn.String())
 					pctx := m.Add(addr)
 					wg.Go(func() {
-						if err := pollMetrics(pctx, nsn, addr); err != nil {
+						if err := pollMetrics(pctx, nsn, addr, customQueuePaths); err != nil {
 							return
 						}
 						m.Stop(addr)
@@ -448,4 +503,13 @@ func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, inte
 	if ctx.Err() == nil {
 		logger.WithContext(ctx).Info("all persistent queues were drained", "name", nsnCluster.String())
 	}
+}
+
+func remoteWriteQueuePath(spec *vmv1beta1.VMAgentSpec, remoteWriteURL string) string {
+	for j, rw := range spec.RemoteWrite {
+		if rw.URL == remoteWriteURL {
+			return podutil.RemoteWriteQueuePath(spec.ExtraArgs, j)
+		}
+	}
+	return ""
 }

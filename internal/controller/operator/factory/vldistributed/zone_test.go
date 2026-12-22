@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -203,6 +204,10 @@ func TestGetZones(t *testing.T) {
 }
 
 func TestWaitForEmptyPQ(t *testing.T) {
+	const queueMetrics = `vm_persistentqueue_bytes_pending{path="/tmp/vlagent-remotewrite-data/persistent-queue/1_81AF60AADEBFEAC4", name="1:secret-url"} %d
+vm_persistentqueue_bytes_pending{path="/tmp/vlagent-remotewrite-data/persistent-queue/2_0123456789ABCDEF", name="2:secret-url"} 100
+`
+
 	type opts struct {
 		handler  http.HandlerFunc
 		timeout  time.Duration
@@ -267,14 +272,10 @@ func TestWaitForEmptyPQ(t *testing.T) {
 
 		// VLCluster backend with name "test" in "default" namespace.
 		// VLInsert must be non-nil so GetRemoteWriteURL() returns a non-empty URL.
-		// Empty URL causes unmarshalMetric to skip the metric (empty dimValue),
-		// making waitForEmptyPQ return done=true on the first poll.
 		vlCluster := &vmv1.VLCluster{
 			ObjectMeta: objMeta,
 			Spec:       vmv1.VLClusterSpec{VLInsert: &vmv1.VLInsert{}},
 		}
-		backendURL := vlCluster.GetRemoteWriteURL()
-
 		zs := &zones{
 			httpClient: &http.Client{
 				Timeout: httpTimeout,
@@ -297,21 +298,12 @@ func TestWaitForEmptyPQ(t *testing.T) {
 		if o.validate != nil {
 			o.validate()
 		}
-		_ = backendURL
-	}
-
-	// vlCluster helper with non-nil VLInsert so GetRemoteWriteURL() returns a non-empty URL.
-	newVLClusterWithInsert := func() *vmv1.VLCluster {
-		return &vmv1.VLCluster{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
-			Spec:       vmv1.VLClusterSpec{VLInsert: &vmv1.VLInsert{}},
-		}
 	}
 
 	// VLAgent metrics return zero
 	f(opts{
 		handler: func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprintf(w, `%s{url="%s"} 0`, vlAgentQueueMetricName, newVLClusterWithInsert().GetRemoteWriteURL())
+			fmt.Fprintf(w, queueMetrics, 0)
 		},
 		timeout: time.Second,
 	})
@@ -324,7 +316,7 @@ func TestWaitForEmptyPQ(t *testing.T) {
 		handler: func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
 			defer mu.Unlock()
-			fmt.Fprintf(w, `%s{url="%s"} %d`, vlAgentQueueMetricName, newVLClusterWithInsert().GetRemoteWriteURL(), value)
+			fmt.Fprintf(w, queueMetrics, value)
 			callCount++
 			value = 0
 		},
@@ -340,11 +332,82 @@ func TestWaitForEmptyPQ(t *testing.T) {
 	f(opts{
 		handler: func(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(2 * time.Second)
-			fmt.Fprintf(w, `%s{url="%s"} 0`, vlAgentQueueMetricName, newVLClusterWithInsert().GetRemoteWriteURL())
+			fmt.Fprintf(w, queueMetrics, 0)
 		},
 		timeout: 500 * time.Millisecond,
 		errMsg:  "context deadline exceeded",
 	})
+}
+
+func TestNeedsDrainBeforeRestore(t *testing.T) {
+	type opts struct {
+		// zones present in VMAuth
+		routed      []int
+		skipVMAuth  bool
+		disabled    bool
+		hasChanges  []bool
+		trafficMode vmv1alpha1.VLDistributedTrafficMode
+		want        bool
+	}
+	f := func(o opts) {
+		t.Helper()
+		cr := &vmv1alpha1.VLDistributed{ObjectMeta: metav1.ObjectMeta{Name: "dist", Namespace: "default"}}
+		cr.Spec.VMAuth.Enabled = ptr.To(!o.disabled)
+		zs := &zones{
+			hasChanges:   []bool{false, false},
+			trafficModes: []vmv1alpha1.VLDistributedTrafficMode{o.trafficMode, ""},
+		}
+		if o.hasChanges != nil {
+			zs.hasChanges = o.hasChanges
+		}
+		for _, name := range []string{"zone-a", "zone-b"} {
+			meta := metav1.ObjectMeta{
+				Name:              name,
+				Namespace:         "default",
+				CreationTimestamp: metav1.Now(),
+				OwnerReferences:   []metav1.OwnerReference{cr.AsOwner()},
+			}
+			zs.vlagents = append(zs.vlagents, &vmv1.VLAgent{ObjectMeta: meta})
+			zs.backends = append(zs.backends, vlBackend{obj: &vmv1.VLCluster{ObjectMeta: meta}})
+		}
+		var objects []runtime.Object
+		if !o.skipVMAuth && !o.disabled {
+			var excluded []int
+			for i := range zs.backends {
+				if !slices.Contains(o.routed, i) {
+					excluded = append(excluded, i)
+				}
+			}
+			objects = append(objects, buildVMAuthLB(cr, zs, excluded...))
+		}
+		got, err := zs.needsDrainBeforeRestore(context.Background(), k8stools.GetTestClientWithObjects(objects), cr)
+		assert.NoError(t, err)
+		assert.Equal(t, o.want, got)
+	}
+
+	// no changes, all zones receive traffic
+	f(opts{routed: []int{0, 1}})
+
+	// zone was excluded by the previous unfinished rollout
+	f(opts{routed: []int{1}, want: true})
+
+	// all zones were excluded
+	f(opts{want: true})
+
+	// zone has changes
+	f(opts{routed: []int{0, 1}, hasChanges: []bool{false, true}, want: true})
+
+	// zone is excluded by the traffic mode
+	f(opts{routed: []int{0, 1}, trafficMode: vmv1alpha1.VLDistributedTrafficModeMaintenance})
+
+	// VMAuth doesn't exist, it must be created without waiting
+	f(opts{skipVMAuth: true})
+
+	// VMAuth doesn't exist and zone has changes
+	f(opts{skipVMAuth: true, hasChanges: []bool{false, true}, want: true})
+
+	// VMAuth is disabled
+	f(opts{disabled: true})
 }
 
 func TestZonesSorting(t *testing.T) {

@@ -49,7 +49,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			mux := http.NewServeMux()
 			handler := func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprintf(w, `%s{url="http://vl-insert-test-dist-zone-1.default.svc:9481"} 0`, vlAgentQueueMetricName)
+				fmt.Fprint(w, `vm_persistentqueue_bytes_pending{path="/tmp/vlagent-remotewrite-data/persistent-queue/1_EAA9B720E545C403", name="1:secret-url"} 0`)
 			}
 			mux.HandleFunc("/metrics", handler)
 			ts := httptest.NewServer(mux)
@@ -261,6 +261,9 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 			// reconcile VLAgent
 			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
 			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
+
+			// check if zone must be restored in VMAuth
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
 
 			// reconcile VMAuth
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},

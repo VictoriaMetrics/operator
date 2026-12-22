@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -34,19 +33,24 @@ type VLBackend interface {
 
 // vlBackend wraps a VLCluster or VLSingle with zone-level reconcile state.
 type vlBackend struct {
-	obj         VLBackend
-	prevAccepts bool
+	obj VLBackend
 }
 
 type zones struct {
-	httpClient   *http.Client
-	vlagents     []*vmv1.VLAgent
-	backends     []vlBackend
-	hasChanges   []bool
-	trafficModes []vmv1alpha1.VLDistributedTrafficMode
+	httpClient     *http.Client
+	vlagents       []*vmv1.VLAgent
+	backends       []vlBackend
+	backendChanges []bool
+	agentChanges   []bool
+	trafficModes   []vmv1alpha1.VLDistributedTrafficMode
 }
 
 func (zs *zones) Len() int { return len(zs.vlagents) }
+
+// hasChanges returns true if the backend or the VLAgent of the zone has spec changes
+func (zs *zones) hasChanges(i int) bool {
+	return zs.backendChanges[i] || zs.agentChanges[i]
+}
 
 // Apply custom sorting for storage backends and VLAgents updating first not existing or failed zones
 func (zs *zones) Less(i, j int) bool {
@@ -72,7 +76,8 @@ func (zs *zones) Less(i, j int) bool {
 func (zs *zones) Swap(i, j int) {
 	zs.vlagents[i], zs.vlagents[j] = zs.vlagents[j], zs.vlagents[i]
 	zs.backends[i], zs.backends[j] = zs.backends[j], zs.backends[i]
-	zs.hasChanges[i], zs.hasChanges[j] = zs.hasChanges[j], zs.hasChanges[i]
+	zs.backendChanges[i], zs.backendChanges[j] = zs.backendChanges[j], zs.backendChanges[i]
+	zs.agentChanges[i], zs.agentChanges[j] = zs.agentChanges[j], zs.agentChanges[i]
 	zs.trafficModes[i], zs.trafficModes[j] = zs.trafficModes[j], zs.trafficModes[i]
 }
 
@@ -103,11 +108,12 @@ func (zs *zones) singleObjects() []*vmv1.VLSingle {
 // getZones builds desired zones
 func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed) (*zones, error) {
 	zs := &zones{
-		httpClient:   &http.Client{Timeout: httpTimeout},
-		vlagents:     make([]*vmv1.VLAgent, len(cr.Spec.Zones)),
-		backends:     make([]vlBackend, len(cr.Spec.Zones)),
-		hasChanges:   make([]bool, len(cr.Spec.Zones)),
-		trafficModes: make([]vmv1alpha1.VLDistributedTrafficMode, len(cr.Spec.Zones)),
+		httpClient:     &http.Client{Timeout: httpTimeout},
+		vlagents:       make([]*vmv1.VLAgent, len(cr.Spec.Zones)),
+		backends:       make([]vlBackend, len(cr.Spec.Zones)),
+		backendChanges: make([]bool, len(cr.Spec.Zones)),
+		agentChanges:   make([]bool, len(cr.Spec.Zones)),
+		trafficModes:   make([]vmv1alpha1.VLDistributedTrafficMode, len(cr.Spec.Zones)),
 	}
 	isVLSingle := cr.Spec.BackendType == vmv1alpha1.VLDistributedBackendTypeVLSingle
 	for i := range cr.Spec.Zones {
@@ -127,7 +133,7 @@ func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistr
 			return nil, fmt.Errorf("spec.zones[%d]: %w", i, err)
 		}
 		zs.backends[i] = backend
-		zs.hasChanges[i] = hasChange
+		zs.backendChanges[i] = hasChange
 	}
 
 	for i := range cr.Spec.Zones {
@@ -192,7 +198,7 @@ func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistr
 		prevAgentSpec := vlAgent.Spec
 		vlAgent.Spec = *vlAgentSpec
 		rclient.Scheme().Default(&vlAgent)
-		zs.hasChanges[i] = zs.hasChanges[i] || !equality.Semantic.DeepEqual(&vlAgent.Spec, &prevAgentSpec)
+		zs.agentChanges[i] = !equality.Semantic.DeepEqual(&vlAgent.Spec, &prevAgentSpec)
 		zs.vlagents[i] = &vlAgent
 	}
 
@@ -229,8 +235,7 @@ func buildVLClusterBackend(ctx context.Context, rclient client.Client, cr *vmv1a
 	}
 	hasChange := !equality.Semantic.DeepEqual(&vlCluster.Spec, &prevClusterSpec)
 	return vlBackend{
-		obj:         &vlCluster,
-		prevAccepts: prevClusterSpec.VLInsert != nil && ptr.Deref(prevClusterSpec.VLInsert.ReplicaCount, 1) > 0,
+		obj: &vlCluster,
 	}, hasChange, nil
 }
 
@@ -273,8 +278,7 @@ func buildVLSingleBackend(ctx context.Context, rclient client.Client, cr *vmv1al
 	rclient.Scheme().Default(&vlSingle)
 	hasChange := !equality.Semantic.DeepEqual(&vlSingle.Spec, &prevSingleSpec)
 	return vlBackend{
-		obj:         &vlSingle,
-		prevAccepts: !vlSingle.CreationTimestamp.IsZero(),
+		obj: &vlSingle,
 	}, hasChange, nil
 }
 
@@ -287,26 +291,15 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 	backend := zs.backends[i]
 	item := fmt.Sprintf("%d/%d", i+1, len(cr.Spec.Zones))
 
-	backendCreated := !backend.obj.GetCreationTimestamp().Time.IsZero()
-	// backend or vlagent have been created
-	needsLBUpdate := backendCreated && !vlAgent.CreationTimestamp.IsZero()
-	// No backend or vlagent spec changes required
-	if !zs.hasChanges[i] {
-		needsLBUpdate = false
+	exclusion := zoneExclusion{
+		idx:   i,
+		read:  zs.backendChanges[i] && !backend.obj.GetCreationTimestamp().Time.IsZero(),
+		write: zs.agentChanges[i] && !vlAgent.CreationTimestamp.IsZero(),
 	}
 
-	if needsLBUpdate {
-		if backend.prevAccepts {
-			// wait for empty persistent queue before excluding from LB
-			zs.waitForEmptyPQ(ctx, rclient, defaultMetricsCheckInterval, i)
-			if ctx.Err() != nil {
-				return fmt.Errorf("zone=%s: failed to wait till backend=%s queue is empty", item, backend.obj.GetName())
-			}
-		}
-
-		// excluding zone from VMAuth LB
-		if err := zs.updateLB(ctx, rclient, cr, i); err != nil {
-			return fmt.Errorf("zone=%s: failed to update VMAuth LB with excluded backend=%s: %w", item, backend.obj.GetName(), err)
+	if exclusion.read || exclusion.write {
+		if err := zs.updateLB(ctx, rclient, cr, exclusion); err != nil {
+			return fmt.Errorf("zone=%s: failed to update VMAuth LB with excluded backend=%s or VLAgent=%s: %w", item, backend.obj.GetName(), vlAgent.Name, err)
 		}
 	}
 
@@ -340,18 +333,28 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 	case *vmv1.VLSingle:
 		newAcceptsWrites = mode != vmv1alpha1.VLDistributedTrafficModeReadOnly && mode != vmv1alpha1.VLDistributedTrafficModeMaintenance
 	}
-	// Wait for the queue only if there is something to restore in VMAuth LB.
+	// VLAgent update doesn't delay data for the backend, so there is nothing to wait for if only VLAgent has changes.
+	// Otherwise, wait for the queue only if there is something to restore in VMAuth LB.
 	// This code runs on every periodic reconcile, so an unconditional wait would block it for up to readyTimeout
 	// while any zone has pending data, e.g. after an outage, even if there is nothing to update.
+	// Checking zone changes alone isn't enough: if the previous rollout failed after applying the spec,
+	// there are no changes left, but the zone is still excluded from VMAuth LB.
+	agentChangesOnly := zs.agentChanges[i] && !zs.backendChanges[i]
 	var needsDrain bool
-	if newAcceptsWrites {
+	if newAcceptsWrites && !agentChangesOnly {
 		var err error
 		if needsDrain, err = zs.needsDrainBeforeRestore(ctx, rclient, cr); err != nil {
 			return fmt.Errorf("zone=%s: %w", item, err)
 		}
 	}
 	if needsDrain {
-		// wait for empty persistent queue before restoring in LB
+		if exclusion.read && exclusion.write {
+			// VLAgent is ready, restore it in the write list without waiting for the backend queue to drain
+			if err := zs.updateLB(ctx, rclient, cr, zoneExclusion{idx: i, read: true}); err != nil {
+				return fmt.Errorf("zone=%s: failed to update VMAuth LB with restored VLAgent=%s: %w", item, vlAgent.Name, err)
+			}
+		}
+		// wait for empty persistent queue before restoring backend in LB
 		zs.waitForEmptyPQ(ctx, rclient, defaultMetricsCheckInterval, i)
 		if ctx.Err() != nil {
 			return fmt.Errorf("zone=%s: failed to wait till VLAgent queue for backend=%s is drained", item, backend.obj.GetName())
@@ -370,8 +373,10 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 // It returns false if no zones have changes and there is no zone to restore:
 // all of them already receive traffic, or VMAuth is disabled or missing.
 func (zs *zones) needsDrainBeforeRestore(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed) (bool, error) {
-	if slices.Contains(zs.hasChanges, true) {
-		return true, nil
+	for i := range zs.backends {
+		if zs.hasChanges(i) {
+			return true, nil
+		}
 	}
 	vmAuth := buildVMAuthLB(cr, zs)
 	if vmAuth == nil {
@@ -390,12 +395,12 @@ func (zs *zones) needsDrainBeforeRestore(ctx context.Context, rclient client.Cli
 	return !podutil.HasCRDTargetObjects(existing.Spec.DefaultTargetRefs, vmAuth.Spec.DefaultTargetRefs), nil
 }
 
-func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed, excludeIds ...int) error {
+func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VLDistributed, exclusions ...zoneExclusion) error {
 	owner := cr.AsOwner()
 	if !isVMAuthEnabled(cr) {
 		return nil
 	}
-	vmAuth := buildVMAuthLB(cr, zs, excludeIds...)
+	vmAuth := buildVMAuthLB(cr, zs, exclusions...)
 	if vmAuth == nil {
 		return nil
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 
@@ -18,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmv1 "github.com/VictoriaMetrics/operator/api/operator/v1"
 	vmv1alpha1 "github.com/VictoriaMetrics/operator/api/operator/v1alpha1"
@@ -33,7 +35,9 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 	}
 	type want struct {
 		actions []k8stools.ClientAction
-		err     error
+		// vmAuthLBs are VMAuth write and read backends on every VMAuth update, checked if set
+		vmAuthLBs []string
+		err       error
 	}
 
 	name := "test-dist"
@@ -95,11 +99,15 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 				args.preRun(ctx, fclient, args.cr)
 			}
 
-			err = CreateOrUpdate(ctx, args.cr, fclient)
+			rec := &vmAuthLBRecorder{Client: fclient}
+			err = CreateOrUpdate(ctx, args.cr, rec)
 			if want.err != nil {
 				assert.Error(t, err)
 			} else {
 				assert.NoError(t, err)
+			}
+			if want.vmAuthLBs != nil {
+				assert.Equal(t, want.vmAuthLBs, rec.lbs)
 			}
 
 			if !assert.Equal(t, len(want.actions), len(fclient.Actions)) {
@@ -329,7 +337,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 		},
 	})
 
-	// switching from read-write to read-only: pre-reconcile PQ drain, no post-reconcile drain
+	// switching from read-write to read-only: no PQ drain
 	f(args{
 		cr: &vmv1alpha1.VLDistributed{
 			ObjectMeta: objectMeta,
@@ -361,7 +369,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
 			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
 
-			// prevAcceptsWrites=true: drain PQ (no k8s actions), then exclude zone from LB
+			// exclude backend from reads
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
 			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
@@ -382,7 +390,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 		},
 	})
 
-	// switching from read-only to read-write: no pre-reconcile drain, post-reconcile PQ drain
+	// switching from read-only to read-write: PQ drain before restoring the backend
 	f(args{
 		cr: &vmv1alpha1.VLDistributed{
 			ObjectMeta: objectMeta,
@@ -414,7 +422,7 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
 			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
 
-			// prevAcceptsWrites=false: no pre-reconcile drain; exclude zone from LB
+			// exclude backend from reads
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
 			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
@@ -477,6 +485,153 @@ func Test_CreateOrUpdate_Actions(t *testing.T) {
 			// restore LB: no changes
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
 			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+		},
+	})
+
+	updateZoneCR := func() *vmv1alpha1.VLDistributed {
+		return &vmv1alpha1.VLDistributed{
+			ObjectMeta: objectMeta,
+			Spec: vmv1alpha1.VLDistributedSpec{
+				Zones: []vmv1alpha1.VLDistributedZone{
+					{
+						Name:      zoneName,
+						VLCluster: *zoneSpec.DeepCopy(),
+						VLAgent: vmv1alpha1.VLDistributedZoneAgent{
+							Spec: vmv1alpha1.VLDistributedZoneAgentSpec{
+								PodMetadata: &vmv1beta1.EmbeddedObjectMetadata{},
+							},
+						},
+					},
+				},
+				VMAuth: vmAuthSpec,
+			},
+		}
+	}
+	createZone := func(ctx context.Context, c *k8stools.ClientWithActions, cr *vmv1alpha1.VLDistributed) {
+		assert.NoError(t, CreateOrUpdate(ctx, cr.DeepCopy(), c))
+		c.Actions = nil
+	}
+	zoneLB := "write=" + vlAgentName.Name + " read=" + vlClusterName.Name
+
+	// only VLAgent changes: VLAgent is excluded from writes, the backend keeps serving reads, no PQ drains
+	f(args{
+		cr: updateZoneCR(),
+		preRun: func(ctx context.Context, c *k8stools.ClientWithActions, cr *vmv1alpha1.VLDistributed) {
+			createZone(ctx, c, cr)
+			cr.Spec.Zones[0].VLAgent.Spec.LogLevel = "WARN"
+		},
+	}, want{
+		actions: []k8stools.ClientAction{
+			// getZones
+			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
+			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
+
+			// exclude VLAgent from writes
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+
+			// reconcile VLCluster: no changes
+			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
+			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
+
+			// reconcile VLAgent
+			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
+			{Verb: "Update", Kind: "VLAgent", Resource: vlAgentName},
+			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
+
+			// no PQ drain, restore LB
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+		},
+		vmAuthLBs: []string{
+			"write=- read=" + vlClusterName.Name,
+			zoneLB,
+		},
+	})
+
+	// only backend changes: the backend is excluded from reads, VLAgent keeps receiving writes
+	f(args{
+		cr: updateZoneCR(),
+		preRun: func(ctx context.Context, c *k8stools.ClientWithActions, cr *vmv1alpha1.VLDistributed) {
+			createZone(ctx, c, cr)
+			cr.Spec.Zones[0].VLCluster.Spec.ClusterVersion = "v1.51.0"
+		},
+	}, want{
+		actions: []k8stools.ClientAction{
+			// getZones
+			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
+			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
+
+			// exclude backend from reads
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+
+			// reconcile VLCluster
+			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
+			{Verb: "Update", Kind: "VLCluster", Resource: vlClusterName},
+			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
+
+			// reconcile VLAgent: no changes
+			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
+			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
+
+			// drain PQ (no k8s actions), then restore LB
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+		},
+		vmAuthLBs: []string{
+			"write=" + vlAgentName.Name + " read=-",
+			zoneLB,
+		},
+	})
+
+	// both change: VLAgent is restored in writes before PQ drain, the backend after it
+	f(args{
+		cr: updateZoneCR(),
+		preRun: func(ctx context.Context, c *k8stools.ClientWithActions, cr *vmv1alpha1.VLDistributed) {
+			createZone(ctx, c, cr)
+			cr.Spec.Zones[0].VLAgent.Spec.LogLevel = "WARN"
+			cr.Spec.Zones[0].VLCluster.Spec.ClusterVersion = "v1.51.0"
+		},
+	}, want{
+		actions: []k8stools.ClientAction{
+			// getZones
+			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
+			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
+
+			// exclude zone from reads and writes
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+
+			// reconcile VLCluster
+			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
+			{Verb: "Update", Kind: "VLCluster", Resource: vlClusterName},
+			{Verb: "Get", Kind: "VLCluster", Resource: vlClusterName},
+
+			// reconcile VLAgent
+			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
+			{Verb: "Update", Kind: "VLAgent", Resource: vlAgentName},
+			{Verb: "Get", Kind: "VLAgent", Resource: vlAgentName},
+
+			// restore VLAgent in writes
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+
+			// drain PQ (no k8s actions), then restore LB
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Update", Kind: "VMAuth", Resource: vmAuthLBName},
+			{Verb: "Get", Kind: "VMAuth", Resource: vmAuthLBName},
+		},
+		vmAuthLBs: []string{
+			"write=- read=-",
+			"write=" + vlAgentName.Name + " read=-",
+			zoneLB,
 		},
 	})
 }
@@ -543,4 +698,28 @@ func Test_CreateOrUpdate_Paused(t *testing.T) {
 	err = fclient.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: "test-dist-paused-zone-1"}, &vlCluster)
 	assert.NoError(t, err)
 	assert.Equal(t, "", vlCluster.Spec.ClusterVersion)
+}
+
+// vmAuthLBRecorder records VMAuth write and read backends on every VMAuth update
+type vmAuthLBRecorder struct {
+	client.Client
+	lbs []string
+}
+
+func (r *vmAuthLBRecorder) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	if vmAuth, ok := obj.(*vmv1beta1.VMAuth); ok {
+		names := func(ref vmv1beta1.TargetRef) string {
+			if ref.CRD == nil {
+				return "-"
+			}
+			var result []string
+			for _, o := range ref.CRD.Objects {
+				result = append(result, o.Name)
+			}
+			return strings.Join(result, ",")
+		}
+		refs := vmAuth.Spec.DefaultTargetRefs
+		r.lbs = append(r.lbs, fmt.Sprintf("write=%s read=%s", names(refs[0]), names(refs[1])))
+	}
+	return r.Client.Update(ctx, obj, opts...)
 }

@@ -54,7 +54,7 @@ func CreateOrUpdate(ctx context.Context, cr *vmv1alpha1.VLDistributed, rclient c
 		}
 
 		// Sleep for zoneUpdatePause time between VLClusters updates (unless its the last one)
-		if i != lastZoneIdx && zs.hasChanges[i] && !reconcile.IsDryRun() {
+		if i != lastZoneIdx && zs.hasChanges(i) && !reconcile.IsDryRun() {
 			item := fmt.Sprintf("%d/%d", i+1, len(cr.Spec.Zones))
 			logger.WithContext(ctx).Info("pausing between zone updates", "name", nsn.String(), "zone", item, "updatePause", cr.Spec.ZoneCommon.UpdatePause.Duration)
 			select {

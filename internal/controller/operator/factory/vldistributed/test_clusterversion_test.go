@@ -118,14 +118,13 @@ func TestClusterVersionChange(t *testing.T) {
 		if c.Spec.VLStorage != nil {
 			t.Logf("New VLCluster VLStorage.Image.Tag: %q", c.Spec.VLStorage.Image.Tag)
 		}
-		t.Logf("hasChanges[0]: %v", zs.hasChanges[0])
-		t.Logf("backends[0].prevAccepts: %v", zs.backends[0].prevAccepts)
+		t.Logf("hasChanges[0]: %v", zs.hasChanges(0))
 		t.Logf("backends[0].obj.CreationTimestamp: %v", zs.backends[0].obj.GetCreationTimestamp())
 		t.Logf("vlagents[0].CreationTimestamp: %v (IsZero: %v)", zs.vlagents[0].CreationTimestamp, zs.vlagents[0].CreationTimestamp.IsZero())
 
 		backendCreated := !zs.backends[0].obj.GetCreationTimestamp().Time.IsZero()
 		needsLBUpdate := backendCreated && !zs.vlagents[0].CreationTimestamp.IsZero()
-		if !zs.hasChanges[0] {
+		if !zs.hasChanges(0) {
 			needsLBUpdate = false
 		}
 		t.Logf("backendCreated: %v, needsLBUpdate: %v", backendCreated, needsLBUpdate)

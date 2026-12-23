@@ -236,6 +236,7 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	$(CONTAINER_TOOL) buildx use vm-builder
 	- $(CONTAINER_TOOL) buildx build \
 		--push \
+		--sbom=true \
 		--platform=$(PLATFORMS) \
 		--build-arg ROOT=$(ROOT) \
 		--build-arg BUILDINFO=$(COMPONENT)-$(BUILDINFO) \

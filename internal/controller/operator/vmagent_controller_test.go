@@ -262,3 +262,51 @@ func TestVMAgent_Reconcile_UsesReconcilerWatchNamespaces(t *testing.T) {
 		}
 	}
 }
+
+func TestVMAgent_Reconcile_HPAShardCount(t *testing.T) {
+	f := func(t *testing.T, spec vmv1beta1.VMAgentSpec, want int32) {
+		t.Helper()
+		g := NewWithT(t)
+		ctx := context.Background()
+		spec.RemoteWrite = []vmv1beta1.VMAgentRemoteWriteSpec{{URL: "http://remote-write"}}
+		cr := &vmv1beta1.VMAgent{
+			ObjectMeta: metav1.ObjectMeta{Name: "vmagent", Namespace: "default"},
+			Spec:       spec,
+		}
+		nsn := types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace}
+		fclient := k8stools.GetTestClientWithObjects([]runtime.Object{cr})
+		r := &VMAgentReconciler{}
+		r.Init("vmagent", fclient, logr.Discard(), scheme.Scheme, config.MustGetBaseConfig())
+
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: nsn})
+		g.Expect(err).NotTo(HaveOccurred())
+
+		var got vmv1beta1.VMAgent
+		g.Expect(fclient.Get(ctx, nsn, &got)).To(Succeed())
+		g.Expect(got.Spec.ShardCount).To(HaveValue(Equal(want)))
+		g.Expect(got.Spec.Port).To(BeEmpty(), "operator defaults must not be persisted")
+	}
+
+	hpa := func(minReplicas *int32) *vmv1beta1.EmbeddedHPA {
+		return &vmv1beta1.EmbeddedHPA{MinReplicas: minReplicas, MaxReplicas: 5}
+	}
+
+	t.Run("sets zero shardCount to minReplicas", func(t *testing.T) {
+		f(t, vmv1beta1.VMAgentSpec{HPA: hpa(ptr.To[int32](3)), ShardCount: ptr.To[int32](0)}, 3)
+	})
+	t.Run("keeps scaled shardCount", func(t *testing.T) {
+		f(t, vmv1beta1.VMAgentSpec{HPA: hpa(nil), ShardCount: ptr.To[int32](4)}, 4)
+	})
+	t.Run("keeps zero with zero minReplicas", func(t *testing.T) {
+		f(t, vmv1beta1.VMAgentSpec{HPA: hpa(ptr.To[int32](0)), ShardCount: ptr.To[int32](0)}, 0)
+	})
+	t.Run("keeps zero without hpa", func(t *testing.T) {
+		f(t, vmv1beta1.VMAgentSpec{ShardCount: ptr.To[int32](0)}, 0)
+	})
+	t.Run("keeps zero in daemonSetMode", func(t *testing.T) {
+		f(t, vmv1beta1.VMAgentSpec{HPA: hpa(nil), ShardCount: ptr.To[int32](0), DaemonSetMode: true}, 0)
+	})
+	t.Run("keeps zero when paused", func(t *testing.T) {
+		f(t, vmv1beta1.VMAgentSpec{HPA: hpa(nil), ShardCount: ptr.To[int32](0), CommonAppsParams: vmv1beta1.CommonAppsParams{Paused: true}}, 0)
+	})
+}

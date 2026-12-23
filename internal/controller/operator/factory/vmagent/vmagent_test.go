@@ -3,6 +3,7 @@ package vmagent
 import (
 	"context"
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -1175,7 +1176,7 @@ func TestBuildRemoteWriteArgs(t *testing.T) {
 			`-remoteWrite.maxDiskUsagePerURL=1073741824`,
 			`-remoteWrite.url=localhost:8429,remote-1:8429,remote-1:8429`,
 			`-remoteWrite.tlsInsecureSkipVerify=true,true,true`,
-			`-remoteWrite.urlRelabelConfig=/etc/vm/relabeling/url_relabeling-0.yaml,,/etc/vm/relabeling/url_relabeling-2.yaml`,
+			`-remoteWrite.urlRelabelConfig=/etc/vm/relabeling/url_relabeling-E59A87BCB68EFA40.yaml,,/etc/vm/relabeling/url_relabeling-A59D778937322B87-1.yaml`,
 			`-remoteWrite.tmpDataPath=/tmp/vmagent-remotewrite-data`,
 		},
 	})
@@ -2247,6 +2248,99 @@ func TestCreateOrUpdateRelabelConfigsAssets(t *testing.T) {
 	})
 }
 
+func TestURLRelabelingFollowsRemoteWriteEntry(t *testing.T) {
+	newRW := func(url, header, tenant string) vmv1beta1.VMAgentRemoteWriteSpec {
+		rw := vmv1beta1.VMAgentRemoteWriteSpec{
+			URL: url,
+			InlineUrlRelabelConfig: []*vmv1beta1.RelabelConfig{
+				{Action: "keep", SourceLabels: []string{"namespace"}, Regex: []string{tenant}},
+			},
+		}
+		if header != "" {
+			rw.Headers = []string{header}
+		}
+		return rw
+	}
+	newCR := func(rws []vmv1beta1.VMAgentRemoteWriteSpec) *vmv1beta1.VMAgent {
+		return &vmv1beta1.VMAgent{
+			ObjectMeta: metav1.ObjectMeta{Name: "vmagent", Namespace: "default"},
+			Spec:       vmv1beta1.VMAgentSpec{RemoteWrite: rws},
+		}
+	}
+	type opts struct {
+		prev []vmv1beta1.VMAgentRemoteWriteSpec
+		next []vmv1beta1.VMAgentRemoteWriteSpec
+		// relabeling rule, which pods with prev args must apply to each prev entry
+		want []string
+	}
+	f := func(o opts) {
+		t.Helper()
+		ctx := context.Background()
+		cl := k8stools.GetTestClientWithObjects(nil)
+		ac := build.NewAssetsCache(ctx, cl, nil)
+
+		// pods, which are not rolled out yet, keep args built for prev entries
+		prevArgs, err := buildRemoteWriteArgs(newCR(o.prev), ac)
+		assert.NoError(t, err)
+		var prevFiles []string
+		for _, arg := range prevArgs {
+			if v, ok := strings.CutPrefix(arg, "-remoteWrite.urlRelabelConfig="); ok {
+				prevFiles = strings.Split(v, ",")
+			}
+		}
+		assert.Len(t, prevFiles, len(o.prev))
+
+		// but hot-reload relabeling files from the configmap built for next entries
+		cm, err := buildRelabelingsAssets(newCR(o.next), ac)
+		assert.NoError(t, err)
+		assert.Len(t, cm.Data, len(o.next))
+
+		for i, file := range prevFiles {
+			data, ok := cm.Data[path.Base(file)]
+			if o.want[i] == "" {
+				assert.False(t, ok, "unexpected relabeling file for removed entry %d", i)
+				continue
+			}
+			assert.True(t, ok, "missing relabeling file for entry %d", i)
+			assert.Contains(t, data, o.want[i])
+		}
+	}
+
+	vmA := newRW("http://vm-a:8428/api/v1/write", "", "team-a")
+	vmB := newRW("http://vm-b:8428/api/v1/write", "", "team-b")
+	tenantA := newRW("http://vm:8428/api/v1/write", "TenantID: a", "team-a")
+	tenantB := newRW("http://vm:8428/api/v1/write", "TenantID: b", "team-b")
+	tenantC := newRW("http://vm:8428/api/v1/write", "TenantID: c", "team-c")
+
+	// swap entries with different urls
+	f(opts{
+		prev: []vmv1beta1.VMAgentRemoteWriteSpec{vmA, vmB},
+		next: []vmv1beta1.VMAgentRemoteWriteSpec{vmB, vmA},
+		want: []string{"team-a", "team-b"},
+	})
+
+	// swap entries with the same url
+	f(opts{
+		prev: []vmv1beta1.VMAgentRemoteWriteSpec{tenantA, tenantB},
+		next: []vmv1beta1.VMAgentRemoteWriteSpec{tenantB, tenantA},
+		want: []string{"team-a", "team-b"},
+	})
+
+	// insert entry with the same url
+	f(opts{
+		prev: []vmv1beta1.VMAgentRemoteWriteSpec{tenantA, tenantB},
+		next: []vmv1beta1.VMAgentRemoteWriteSpec{tenantC, tenantA, tenantB},
+		want: []string{"team-a", "team-b"},
+	})
+
+	// remove entry with the same url
+	f(opts{
+		prev: []vmv1beta1.VMAgentRemoteWriteSpec{tenantA, tenantB},
+		next: []vmv1beta1.VMAgentRemoteWriteSpec{tenantB},
+		want: []string{"", "team-b"},
+	})
+}
+
 func TestCreateOrUpdateStreamAggrConfig(t *testing.T) {
 	type opts struct {
 		cr                *vmv1beta1.VMAgent
@@ -2664,7 +2758,7 @@ containers:
         - -remoteWrite.tlsInsecureSkipVerify=true
         - -remoteWrite.tmpDataPath=/tmp/vmagent-remotewrite-data
         - -remoteWrite.url=localhost:8429
-        - -remoteWrite.urlRelabelConfig=/etc/vm/relabeling/url_relabeling-0.yaml
+        - -remoteWrite.urlRelabelConfig=/etc/vm/relabeling/url_relabeling-E59A87BCB68EFA40.yaml
       ports:
         - name: http
           containerport: 8425

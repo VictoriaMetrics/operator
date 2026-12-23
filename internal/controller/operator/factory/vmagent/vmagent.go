@@ -2,6 +2,7 @@ package vmagent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"path"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cespare/xxhash/v2"
 	"gopkg.in/yaml.v2"
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
@@ -42,7 +44,7 @@ const (
 	persistentQueueSTSDir       = "/vmagent_pq/vmagent-remotewrite-data"
 	persistentQueueMountName    = "persistent-queue-data"
 	globalRelabelingName        = "global_relabeling.yaml"
-	urlRelabelingName           = "url_relabeling-%d.yaml"
+	urlRelabelingName           = "url_relabeling-%s.yaml"
 	globalAggregationConfigName = "global_aggregation.yaml"
 
 	tlsAssetsDir          = "/etc/vmagent-tls/certs"
@@ -836,6 +838,31 @@ func patchShardContainers(containers []corev1.Container, shardNum, shardCount in
 	}
 }
 
+// buildURLRelabelingKeys returns per-remoteWrite configmap keys for url relabeling configs.
+//
+// Keys are derived from the remoteWrite entry instead of its position in spec.remoteWrite.
+// See https://github.com/VictoriaMetrics/operator/issues/2915
+func buildURLRelabelingKeys(rws []vmv1beta1.VMAgentRemoteWriteSpec) ([]string, error) {
+	keys := make([]string, len(rws))
+	seen := make(map[string]int, len(rws))
+	for i, rw := range rws {
+		rw.UrlRelabelConfig = nil
+		rw.InlineUrlRelabelConfig = nil
+		data, err := json.Marshal(rw)
+		if err != nil {
+			return nil, fmt.Errorf("cannot serialize remoteWrite entry %d: %w", i, err)
+		}
+		hash := fmt.Sprintf("%016X", xxhash.Sum64(data))
+		key := hash
+		if n := seen[hash]; n > 0 {
+			key = fmt.Sprintf("%s-%d", hash, n)
+		}
+		seen[hash]++
+		keys[i] = fmt.Sprintf(urlRelabelingName, key)
+	}
+	return keys, nil
+}
+
 // buildRelabelingsAssets combines all possible relabeling config configuration and adding it to the configmap.
 func buildRelabelingsAssets(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) (*corev1.ConfigMap, error) {
 	cfgCM := &corev1.ConfigMap{
@@ -864,6 +891,10 @@ func buildRelabelingsAssets(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) (*core
 		}
 	}
 	// per remoteWrite section.
+	urlRelabelingKeys, err := buildURLRelabelingKeys(cr.Spec.RemoteWrite)
+	if err != nil {
+		return nil, err
+	}
 	for i := range cr.Spec.RemoteWrite {
 		rw := cr.Spec.RemoteWrite[i]
 		if len(rw.InlineUrlRelabelConfig) > 0 {
@@ -873,7 +904,7 @@ func buildRelabelingsAssets(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) (*core
 				return nil, fmt.Errorf("cannot serialize urlRelabelConfig as yaml: %w", err)
 			}
 			if len(data) > 0 {
-				cfgCM.Data[fmt.Sprintf(urlRelabelingName, i)] = string(data)
+				cfgCM.Data[urlRelabelingKeys[i]] = string(data)
 			}
 		}
 		if rw.UrlRelabelConfig != nil {
@@ -882,7 +913,7 @@ func buildRelabelingsAssets(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) (*core
 				return nil, fmt.Errorf("cannot fetch configmap: %s, err: %w", rw.UrlRelabelConfig.Name, err)
 			}
 			if len(data) > 0 {
-				cfgCM.Data[fmt.Sprintf(urlRelabelingName, i)] += data
+				cfgCM.Data[urlRelabelingKeys[i]] += data
 			}
 		}
 	}
@@ -1058,7 +1089,10 @@ func buildRemoteWriteArgs(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) ([]strin
 		var streamAggrKeys []string
 
 		var relabelConfigs []*vmv1beta1.CommonRelabelParams
-		var relabelKeys []string
+		relabelKeys, err := buildURLRelabelingKeys(remoteTargets)
+		if err != nil {
+			return nil, err
+		}
 
 		var maxDiskUsagesPerRW []string
 		var queuesPerRW []int32
@@ -1124,7 +1158,6 @@ func buildRemoteWriteArgs(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) ([]strin
 				}
 			}
 			relabelConfigs = append(relabelConfigs, relabelConfig)
-			relabelKeys = append(relabelKeys, fmt.Sprintf(urlRelabelingName, i))
 			if rw.SendTimeout != nil {
 				sendTimeout.Add(*rw.SendTimeout, i)
 			}

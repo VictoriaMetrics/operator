@@ -180,6 +180,125 @@ func Test_addClusterLabel(t *testing.T) {
 	})
 }
 
+func Test_addClusterPeerName(t *testing.T) {
+	type opts struct {
+		tag             string
+		replicaCount    *int32
+		extraArgs       map[string]string
+		additionalPeers []string
+		want            []string
+		wantEnv         bool
+	}
+	f := func(o opts) {
+		t.Helper()
+		cr := &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-am", Namespace: "monitoring"},
+			Spec: vmv1beta1.VMAlertmanagerSpec{
+				CommonAppsParams: vmv1beta1.CommonAppsParams{
+					Image:        vmv1beta1.Image{Tag: o.tag},
+					ReplicaCount: o.replicaCount,
+					ExtraArgs:    o.extraArgs,
+				},
+				AdditionalPeers: o.additionalPeers,
+			},
+		}
+		spec, err := makeStatefulSetSpec(cr)
+		assert.NoError(t, err)
+		var got []string
+		var gotEnv bool
+		for _, c := range spec.Template.Spec.Containers {
+			if c.Name != "alertmanager" {
+				continue
+			}
+			for _, arg := range c.Args {
+				if strings.HasPrefix(arg, "--cluster.peer-name=") {
+					got = append(got, arg)
+				}
+			}
+			for _, e := range c.Env {
+				if e.Name == "POD_NAME" {
+					gotEnv = true
+					assert.Equal(t, "metadata.name", e.ValueFrom.FieldRef.FieldPath)
+				}
+			}
+		}
+		assert.Equal(t, o.want, got)
+		assert.Equal(t, o.wantEnv, gotEnv)
+	}
+
+	// multiple replicas, supported version: peer name is the pod name
+	f(opts{
+		tag:          "v0.35.0",
+		replicaCount: ptr.To[int32](2),
+		want:         []string{"--cluster.peer-name=$(POD_NAME)"},
+		wantEnv:      true,
+	})
+
+	// first supported version
+	f(opts{
+		tag:          "v0.30.0",
+		replicaCount: ptr.To[int32](3),
+		want:         []string{"--cluster.peer-name=$(POD_NAME)"},
+		wantEnv:      true,
+	})
+
+	// unparseable tag is treated as the newest version
+	f(opts{
+		tag:          "latest",
+		replicaCount: ptr.To[int32](2),
+		want:         []string{"--cluster.peer-name=$(POD_NAME)"},
+		wantEnv:      true,
+	})
+
+	// version without --cluster.peer-name support: flag would prevent alertmanager from starting
+	f(opts{
+		tag:          "v0.29.0",
+		replicaCount: ptr.To[int32](2),
+	})
+
+	// bare digest: the version is unknown, and an older one would fail to start with the flag
+	f(opts{
+		tag:          "sha256:" + strings.Repeat("a", 64),
+		replicaCount: ptr.To[int32](2),
+	})
+
+	// digest pinned with a supported version tag
+	f(opts{
+		tag:          "v0.30.0@sha256:" + strings.Repeat("a", 64),
+		replicaCount: ptr.To[int32](2),
+		want:         []string{"--cluster.peer-name=$(POD_NAME)"},
+		wantEnv:      true,
+	})
+
+	// digest pinned with an unsupported version tag
+	f(opts{
+		tag:          "v0.29.0@sha256:" + strings.Repeat("a", 64),
+		replicaCount: ptr.To[int32](2),
+	})
+
+	// single replica: gossip is disabled
+	f(opts{
+		tag:          "v0.35.0",
+		replicaCount: ptr.To[int32](1),
+	})
+
+	// additional peers: skipped like --cluster.label
+	f(opts{
+		tag:             "v0.35.0",
+		replicaCount:    ptr.To[int32](2),
+		additionalPeers: []string{"am-external-0.monitoring:9094"},
+	})
+
+	// extraArgs overrides generated peer name
+	f(opts{
+		tag:          "v0.35.0",
+		replicaCount: ptr.To[int32](2),
+		extraArgs:    map[string]string{"cluster.peer-name": "custom"},
+		want:         []string{"--cluster.peer-name=custom"},
+		wantEnv:      true,
+	})
+}
+
 func Test_alertmanagerAtLeast(t *testing.T) {
 	newCR := func(tag string) *vmv1beta1.VMAlertmanager {
 		return &vmv1beta1.VMAlertmanager{

@@ -236,6 +236,7 @@ func makeStatefulSetSpec(cr *vmv1beta1.VMAlertmanager) (*appsv1.StatefulSetSpec,
 	}
 
 	amArgs = addClusterLabel(amArgs, cr)
+	amArgs = addClusterPeerName(amArgs, cr)
 
 	ports := []corev1.ContainerPort{
 		{
@@ -384,6 +385,17 @@ func makeStatefulSetSpec(cr *vmv1beta1.VMAlertmanager) (*appsv1.StatefulSetSpec,
 				},
 			},
 		},
+	}
+	if usesClusterPeerName(cr) {
+		envs = append(envs, corev1.EnvVar{
+			// Necessary for '--cluster.peer-name' flag
+			Name: "POD_NAME",
+			ValueFrom: &corev1.EnvVarSource{
+				FieldRef: &corev1.ObjectFieldSelector{
+					FieldPath: "metadata.name",
+				},
+			},
+		})
 	}
 	envs = append(envs, cr.Spec.ExtraEnvs...)
 
@@ -701,6 +713,41 @@ func addClusterLabel(args []string, cr *vmv1beta1.VMAlertmanager) []string {
 		return args
 	}
 	return append(args, fmt.Sprintf("--cluster.label=%s/%s", cr.Namespace, cr.Name))
+}
+
+// clusterPeerNameMinVersion is the first Alertmanager release supporting the
+// --cluster.peer-name flag.
+var clusterPeerNameMinVersion = semver.MustParse("v0.30.0")
+
+// usesClusterPeerName reports whether --cluster.peer-name is set to the pod name.
+//
+// It's skipped for <2 replicas, since there are no peers to gossip with,
+// when spec.additionalPeers is set, like --cluster.label,
+// and for Alertmanager versions that don't support the flag. A bare digest
+// such as `sha256:<hex>` carries no version, and an older Alertmanager fails
+// to start with the flag, while without it a pod only gets a random peer name,
+// so the flag is skipped for bare digests too.
+func usesClusterPeerName(cr *vmv1beta1.VMAlertmanager) bool {
+	return ptr.Deref(cr.Spec.ReplicaCount, 0) > 1 && len(cr.Spec.AdditionalPeers) == 0 && !isBareDigest(cr.Spec.Image.Tag) && alertmanagerAtLeast(cr, clusterPeerNameMinVersion)
+}
+
+// isBareDigest reports whether tag is an image digest without a version tag,
+// such as `sha256:<hex>`. A version tag can't contain ":", while `v0.30.0@sha256:<hex>`
+// keeps its version before the "@".
+func isBareDigest(tag string) bool {
+	return !strings.Contains(tag, "@") && strings.Contains(tag, ":")
+}
+
+// addClusterPeerName sets --cluster.peer-name to the pod name, so each pod
+// keeps the same gossip peer name across restarts instead of a random one.
+// See https://github.com/VictoriaMetrics/operator/issues/2881
+//
+// spec.extraArgs can override it.
+func addClusterPeerName(args []string, cr *vmv1beta1.VMAlertmanager) []string {
+	if !usesClusterPeerName(cr) {
+		return args
+	}
+	return append(args, "--cluster.peer-name=$(POD_NAME)")
 }
 
 // addFeatureFlags adds features based on alertmanager version

@@ -57,6 +57,10 @@ var (
 		"resync-interval", 0, "interval for force resync of the last configuration")
 	webhookMethod = flag.String(
 		"webhook-method", "GET", "the HTTP method url to use to send the webhook")
+	reloadTimeout = flag.Duration(
+		"reload-timeout", 30*time.Second, "timeout for reload requests")
+	reloadRetryMaxBackoff = flag.Duration(
+		"reload-retry-max-backoff", 30*time.Second, "maximum backoff interval between reload retries")
 
 	tlsCaFile = flag.String("reload.tlsCAFile", "",
 		"Optional path to client-side TLS CA file to use when connecting to -reload-url")
@@ -92,6 +96,12 @@ func main() {
 	_, err := url.Parse(*reloadURL)
 	if err != nil {
 		logger.Fatalf("incorrect value for reload-url=%q: %s", *reloadURL, err)
+	}
+	if *reloadTimeout <= 0 {
+		logger.Fatalf("reload-timeout must be greater than 0, got %s", *reloadTimeout)
+	}
+	if *reloadRetryMaxBackoff <= 0 {
+		logger.Fatalf("reload-retry-max-backoff must be greater than 0, got %s", *reloadRetryMaxBackoff)
 	}
 	activeDirs := *watchedDir
 	if len(activeDirs) == 0 {
@@ -165,12 +175,10 @@ func main() {
 	logger.Infof("config-reloader stopped")
 }
 
-var connTimeout = 10 * time.Second
-
 func buildHTTPClient() *http.Client {
 	t := (http.DefaultTransport.(*http.Transport)).Clone()
 	d := &net.Dialer{
-		Timeout: connTimeout,
+		Timeout: *reloadTimeout,
 	}
 	t.TLSClientConfig = &tls.Config{
 		InsecureSkipVerify: *tlsInsecureSkipVerify,
@@ -222,7 +230,7 @@ func buildHTTPClient() *http.Client {
 	}
 
 	return &http.Client{
-		Timeout:   connTimeout,
+		Timeout:   *reloadTimeout,
 		Transport: t,
 	}
 }
@@ -241,25 +249,26 @@ func (r *reloader) reload(ctx context.Context) error {
 	configReloadsTotal.Inc()
 	authKey := reloadURLAuthKey.Get()
 
-	var resp *http.Response
+	var req *http.Request
+	var err error
 	if len(authKey) > 0 {
 		formData := url.Values{
 			"authKey": []string{authKey},
 		}
-		var err error
-		resp, err = r.c.PostForm(*reloadURL, formData)
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, *reloadURL, strings.NewReader(formData.Encode()))
 		if err != nil {
-			return fmt.Errorf("cannot execute postForm request for reload api: %w", err)
+			return fmt.Errorf("cannot build postForm request for reload api: %w", err)
 		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	} else {
-		req, err := http.NewRequestWithContext(ctx, *webhookMethod, *reloadURL, nil)
+		req, err = http.NewRequestWithContext(ctx, *webhookMethod, *reloadURL, nil)
 		if err != nil {
 			return fmt.Errorf("cannot build request for reload api: %w", err)
 		}
-		resp, err = r.c.Do(req)
-		if err != nil {
-			return fmt.Errorf("cannot execute request for reload api: %w", err)
-		}
+	}
+	resp, err := r.c.Do(req)
+	if err != nil {
+		return fmt.Errorf("cannot execute request for reload api: %w", err)
 	}
 	defer resp.Body.Close()
 	text, _ := io.ReadAll(resp.Body)
@@ -271,7 +280,6 @@ func (r *reloader) reload(ctx context.Context) error {
 
 var (
 	reloadRetryInitialBackoff = time.Second
-	reloadRetryMaxBackoff     = 30 * time.Second
 )
 
 func (c *cfgWatcher) start(ctx context.Context) {
@@ -302,7 +310,7 @@ func (c *cfgWatcher) start(ctx context.Context) {
 				case <-ctx.Done():
 					return
 				}
-				backoff = min(backoff*2, reloadRetryMaxBackoff)
+				backoff = min(backoff*2, *reloadRetryMaxBackoff)
 			}
 			configLastReloadSuccess.Set(1)
 			configLastOkReloadTime.Set(uint64(time.Now().Unix()))

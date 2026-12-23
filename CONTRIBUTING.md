@@ -75,6 +75,17 @@ If this is your first contribution, the e2e run also waits for a maintainer to a
 e2e tests are skipped for draft pull requests and for changes that can't affect them, such as docs.
 Changes to `go.mod`, `go.sum` or the root `Makefile` are tested on master after merge.
 
+## Documenting a custom resource
+
+Pages at `docs/resources/` follow the same structure. Copy it from [docs/templates/resource-page.tpl](https://github.com/VictoriaMetrics/operator/blob/master/docs/templates/resource-page.tpl)
+and see [VMAlertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/) as an example.
+
+To preview the docs at <http://localhost:1313/operator/>, run:
+
+```bash
+make docs-debug
+```
+
 ## Adding a new API
 
 To add a new kind, e.g. `KIND_NAME`, run:

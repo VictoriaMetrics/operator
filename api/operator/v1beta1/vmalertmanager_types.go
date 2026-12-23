@@ -55,25 +55,22 @@ type VMAlertmanagerSpec struct {
 	PodMetadata *EmbeddedObjectMetadata `json:"podMetadata,omitempty"`
 	// ManagedMetadata defines metadata that will be added to the all objects
 	// created by operator for the given CustomResource
+	// +optional
 	ManagedMetadata *ManagedObjectsMetadata `json:"managedMetadata,omitempty"`
 
-	// Templates is a list of ConfigMap key references for ConfigMaps in the same namespace as the VMAlertmanager
-	// object, which shall be mounted into the VMAlertmanager Pods.
-	// The Templates are mounted into /etc/vm/templates/<configmap-name>/<configmap-key>.
+	// Templates is a list of ConfigMap keys with notification templates from the VMAlertmanager namespace.
+	// They are mounted into `/etc/vm/templates/<configmap-name>/<configmap-key>` and added to the configuration.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#notification-templates-and-extra-files
 	// +optional
 	Templates []ConfigMapKeyReference `json:"templates,omitempty"`
 
-	// ConfigRawYaml - raw configuration for alertmanager,
-	// it helps it to start without secret.
-	// priority -> hardcoded ConfigRaw -> ConfigRaw, provided by user -> ConfigSecret.
+	// ConfigRawYaml is the inline base Alertmanager configuration. It is ignored if configSecret is set.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#configuration-precedence
 	// +optional
 	ConfigRawYaml string `json:"configRawYaml,omitempty"`
-	// ConfigSecret is the name of a Kubernetes Secret in the same namespace as the
-	// VMAlertmanager object, which contains configuration for this VMAlertmanager,
-	// configuration must be inside secret key: alertmanager.yaml.
-	// It must be created by user.
-	// instance. Defaults to 'vmalertmanager-<alertmanager-name>'
-	// The secret is mounted into /etc/alertmanager/config.
+	// ConfigSecret is the name of a user-created Secret in the VMAlertmanager namespace
+	// with the base Alertmanager configuration under the alertmanager.yaml key. It takes precedence over configRawYaml.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#configuration-from-a-secret
 	// +optional
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Secret with alertmanager config",xDescriptors="urn:alm:descriptor:io.kubernetes:Secret"
 	ConfigSecret string `json:"configSecret,omitempty"`
@@ -122,6 +119,7 @@ type VMAlertmanagerSpec struct {
 	// +optional
 	ListenLocal bool `json:"listenLocal,omitempty"`
 	// AdditionalPeers allows injecting a set of additional Alertmanagers to peer with to form a highly available cluster.
+	// +optional
 	AdditionalPeers []string `json:"additionalPeers,omitempty"`
 	// ClusterAdvertiseAddress is the explicit address to advertise in cluster.
 	// Needs to be provided for non RFC1918 [1] (public) addresses.
@@ -147,45 +145,42 @@ type VMAlertmanagerSpec struct {
 	// NetworkPolicy defines network access rules for pods created by this CR.
 	// +optional
 	NetworkPolicy *EmbeddedNetworkPolicy `json:"networkPolicy,omitempty"`
-	// SelectAllByDefault changes default behavior for empty CRD selectors, such ConfigSelector.
-	// with selectAllByDefault: true and undefined ConfigSelector and ConfigNamespaceSelector
-	// Operator selects all exist alertManagerConfigs
-	// with selectAllByDefault: false - selects nothing
+	// SelectAllByDefault selects all VMAlertmanagerConfigs when both configSelector and configNamespaceSelector are unset.
+	// By default nothing is selected in this case.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#selection-rules
 	// +optional
 	SelectAllByDefault bool `json:"selectAllByDefault,omitempty"`
-	// ConfigSelector defines selector for VMAlertmanagerConfig, result config will be merged with with Raw or Secret config.
-	// Works in combination with NamespaceSelector.
-	// NamespaceSelector nil - only objects at VMAlertmanager namespace.
-	// Selector nil - only objects at NamespaceSelector namespaces.
-	// If both nil - behaviour controlled by selectAllByDefault
+	// ConfigSelector selects VMAlertmanagerConfigs by labels.
+	// Without configNamespaceSelector, only the VMAlertmanager namespace is searched.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#selection-rules
 	// +optional
 	ConfigSelector *metav1.LabelSelector `json:"configSelector,omitempty"`
-	//  ConfigNamespaceSelector defines namespace selector for VMAlertmanagerConfig.
-	// Works in combination with Selector.
-	// NamespaceSelector nil - only objects at VMAlertmanager namespace.
-	// Selector nil - only objects at NamespaceSelector namespaces.
-	// If both nil - behaviour controlled by selectAllByDefault
+	// ConfigNamespaceSelector selects namespaces to search for VMAlertmanagerConfigs by namespace labels.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#selection-rules
 	// +optional
 	ConfigNamespaceSelector *metav1.LabelSelector `json:"configNamespaceSelector,omitempty"`
 
-	// DisableNamespaceMatcher disables adding top route label matcher "namespace = <VMAlertmanagerConfig.namespace>" for VMAlertmanagerConfig
-	// It may be useful if alert doesn't have namespace label for some reason
+	// DisableNamespaceMatcher disables the matcher `namespace = "<VMAlertmanagerConfig namespace>"`,
+	// which is added to the top route and inhibition rules of each VMAlertmanagerConfig.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#limiting-what-the-selected-resources-can-match
 	// +optional
 	DisableNamespaceMatcher bool `json:"disableNamespaceMatcher,omitempty"`
 
-	// EnforcedNamespaceLabel defines the namespace label key for top route matcher for VMAlertmanagerConfig
-	// Default is "namespace"
+	// EnforcedNamespaceLabel is the label name for the namespace matcher at the top route of each VMAlertmanagerConfig.
+	// Default is "namespace".
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#limiting-what-the-selected-resources-can-match
 	// +optional
 	EnforcedNamespaceLabel string `json:"enforcedNamespaceLabel,omitempty"`
 
-	// DisableRouteContinueEnforce cancel the behavior for VMAlertmanagerConfig that always enforce first-level route continue to true
+	// DisableRouteContinueEnforce keeps the continue value from the top route of each VMAlertmanagerConfig.
+	// By default it is always set to true.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#limiting-what-the-selected-resources-can-match
 	// +optional
 	DisableRouteContinueEnforce bool `json:"disableRouteContinueEnforce,omitempty"`
 
-	// EnforcedTopRouteMatchers defines label matchers to be added for the top route
-	// of VMAlertmanagerConfig
-	// It allows to make some set of labels required for alerts.
-	// https://prometheus.io/docs/alerting/latest/configuration/#matcher
+	// EnforcedTopRouteMatchers are label matchers added to the top route of each VMAlertmanagerConfig.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#limiting-what-the-selected-resources-can-match
+	// +optional
 	EnforcedTopRouteMatchers []string `json:"enforcedTopRouteMatchers,omitempty"`
 
 	// RollingUpdateStrategy defines strategy for application updates
@@ -194,6 +189,7 @@ type VMAlertmanagerSpec struct {
 	// +optional
 	RollingUpdateStrategy appsv1.StatefulSetUpdateStrategyType `json:"rollingUpdateStrategy,omitempty"`
 	// ClaimTemplates allows adding additional VolumeClaimTemplates for StatefulSet
+	// +optional
 	ClaimTemplates []corev1.PersistentVolumeClaim `json:"claimTemplates,omitempty"`
 
 	// WebConfig defines configuration for webserver

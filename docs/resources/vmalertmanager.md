@@ -14,232 +14,304 @@ tags:
   - metrics
   - logs
 ---
-`VMAlertmanager` - represents [alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) configuration.
+`VMAlertmanager` runs [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) in a Kubernetes cluster.
+Alertmanager receives alerts from [VMAlert](https://docs.victoriametrics.com/operator/resources/vmalert/), groups them and sends notifications.
 
-The `VMAlertmanager` CRD declaratively defines a desired Alertmanager setup to run in a Kubernetes cluster.
-It provides options to configure replication and persistent storage.
+For each `VMAlertmanager` the operator creates a `StatefulSet`, a `Service` and a `Secret` with the generated Alertmanager configuration in the same namespace.
+All of them are named after the resource: `VMAlertmanager` `example` gets the `StatefulSet` and `Service` `vmalertmanager-example`,
+and the `Secret` `vmalertmanager-example-config`.
 
-For each `Alertmanager` resource, the Operator deploys a properly configured `StatefulSet` in the same namespace.
-The Alertmanager pods are configured to include a `Secret` called `<alertmanager-name>` which holds the used
-configuration file in the key `alertmanager.yaml`.
+Two resources configure Alertmanager:
 
-When there are two or more configured replicas the Operator runs the Alertmanager instances in high availability mode.
+| Resource | What it defines | Who usually owns it |
+|---|---|---|
+| `VMAlertmanager` | The Alertmanager deployment and its base configuration: global settings, the root route, default receivers | Platform team |
+| [VMAlertmanagerConfig](https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/) | Routes, receivers, inhibition rules and time intervals for the alerts of one namespace | Application teams |
 
-## Specification
+`VMAlertmanager` works without any `VMAlertmanagerConfig`. `VMAlertmanagerConfig` does nothing until a `VMAlertmanager` selects it.
 
-You can see the full actual specification of the `VMAlertmanager` resource in the **[API docs -> VMAlertManager](https://docs.victoriametrics.com/operator/api/#v1beta1-vmalertmanager)**.
+## Quick example
 
-If you can't find necessary field in the specification of the custom resource,
-see [Extra arguments section](https://docs.victoriametrics.com/operator/resources/#extra-arguments).
+This manifest starts a single Alertmanager, which sends all alerts to a webhook:
 
-Also, you can check out the [examples](https://docs.victoriametrics.com/operator/resources/vmalertmanager/#examples) section.
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlertmanager
+metadata:
+  name: example
+spec:
+  replicaCount: 1
+  configRawYaml: |
+    route:
+      receiver: webhook
+    receivers:
+      - name: webhook
+        webhook_configs:
+          - url: http://alert-receiver.default.svc:8080/
+```
+
+Wait until it is ready:
+
+```sh
+kubectl wait --for=jsonpath='{.status.updateStatus}'=operational vmalertmanager/example
+```
+
+`VMAlert` in the same cluster can now use `http://vmalertmanager-example.<namespace>.svc:9093` as `spec.notifier.url`.
 
 ## Configuration
 
-The operator generates a configuration file for `VMAlertmanager` based on user input at the definition of `CRD`.
+The operator builds the Alertmanager configuration from two parts:
 
-Generated config stored at `Secret` created by the operator, it has the following name template `vmalertmanager-CRD_NAME-config`.
+1. The base configuration, set [inline](https://docs.victoriametrics.com/operator/resources/vmalertmanager/#inline-configuration)
+   or in [a Secret](https://docs.victoriametrics.com/operator/resources/vmalertmanager/#configuration-from-a-secret).
+1. The selected [VMAlertmanagerConfig resources](https://docs.victoriametrics.com/operator/resources/vmalertmanager/#vmalertmanagerconfig-resources), which are added to the base.
 
-This configuration file is mounted at `VMAlertmanager` `Pod`. A special side-car container tracks its changes and sends config-reload signals to `alertmanager` container.
+See [Configuration precedence](https://docs.victoriametrics.com/operator/resources/vmalertmanager/#configuration-precedence) for how they are combined.
 
-The operator generates default configuration with `blackhole` root route. It needs to properly start alertmanager container with empty configuration.
+The `config-reloader` sidecar watches the result and reloads Alertmanager when it changes, so configuration changes don't restart the pods.
 
-### Using secret
+<a id="using-inline-raw-config"></a>
 
-Basically, you can use the global configuration defined at manually created `Secret`. This `Secret` must be created before `VMAlertmanager`.
+### Inline configuration
 
-Name of the `Secret` must be defined at `VMAlertmanager` `spec.configSecret` option:
+Set the [Alertmanager configuration](https://prometheus.io/docs/alerting/latest/configuration/) at `spec.configRawYaml`.
+Use it when the configuration has no sensitive data:
+
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlertmanager
+metadata:
+  name: example
+spec:
+  configRawYaml: |
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: default
+      group_interval: 5m
+      repeat_interval: 12h
+    receivers:
+      - name: default
+```
+
+<a id="using-secret"></a>
+
+### Configuration from a Secret
+
+Use a `Secret` when the configuration contains tokens or passwords.
+Create it in the namespace of the `VMAlertmanager`, with the configuration under the `alertmanager.yaml` key,
+and set its name at `spec.configSecret`:
 
 ```yaml
 apiVersion: v1
 kind: Secret
 metadata:
   name: alertmanager-config
-  labels:
-    app: vm-operator
 type: Opaque
 stringData:
   alertmanager.yaml: |
     global:
       resolve_timeout: 5m
     route:
-      receiver: 'webhook'
+      receiver: webhook
     receivers:
-      - name: 'webhook'
+      - name: webhook
         webhook_configs:
-          - url: 'http://alertmanagerwh:30500/'
-
+          - url: http://alert-receiver.default.svc:8080/
 ---
-
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMAlertmanager
 metadata:
   name: example
 spec:
-  replicaCount: 2
   configSecret: alertmanager-config
 ```
 
-### Using inline raw config
+- Create the `Secret` before the `VMAlertmanager`. If it doesn't exist, the operator logs an error and continues with an empty base configuration.
+- Don't name it `vmalertmanager-<name>-config`. This name is reserved for the `Secret` generated by the operator.
+- The operator picks up changes of the `Secret` at the next periodic resync, which runs every 60 seconds by default.
+  See [VM_FORCERESYNCINTERVAL](https://docs.victoriametrics.com/operator/configuration/#variables-vm-forceresyncinterval).
 
-Also, if there is no secret data at configuration, or you just want to redefine some global variables for `alertmanager`.
-You can define configuration at `spec.configRawYaml` section of `VMAlertmanager` configuration:
+<a id="using-vmalertmanagerconfig"></a>
+
+### VMAlertmanagerConfig resources
+
+[VMAlertmanagerConfig](https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/) lets teams manage their own routes and receivers.
+`VMAlertmanager` ignores these resources by default. Choose which ones to use with the following fields:
+
+| Field | Selects |
+|---|---|
+| `spec.selectAllByDefault: true` | All `VMAlertmanagerConfig` resources. It has an effect only when both selectors below are unset |
+| `spec.configSelector` | Resources with matching labels. Without `spec.configNamespaceSelector`, only from the namespace of the `VMAlertmanager` |
+| `spec.configNamespaceSelector` | Resources from the namespaces with matching labels |
+
+When both selectors are set, a resource must match both. An empty selector (`{}`) matches everything, an unset one doesn't.
+
+Select everything in the cluster:
 
 ```yaml
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMAlertmanager
 metadata:
-  name: example
+  name: select-all
 spec:
-  replicaCount: 2
-  configRawYaml: |
-    global:
-       resolve_timeout: 5m
-    route:
-      receiver: 'default'
-      group_interval: 5m
-      repeat_interval: 12h
-    receivers:
-    - name: 'default'
-```
-
-If both `configSecret` and `configRawYaml` are defined, only configuration from `configSecret` is used. `configRawYaml` is ignored.
-
-### Using VMAlertmanagerConfig
-
-See details at [VMAlertmanagerConfig](https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/).
-
-The CRD specifies which `VMAlertmanagerConfig`s should be covered by the deployed `VMAlertmanager` instances based on label selection.
-The Operator then generates a configuration based on the included `VMAlertmanagerConfig`s and updates the `Secret` containing
-the configuration. It continuously does so for all changes that are made to `VMAlertmanagerConfig`s or to the `VMAlertmanager` resource itself.
-
-Main goal of operator - generate safe configuration for alertmanager. In case of any of misconfiguration at `VMAlertmanagerConfig` operator skips it from config generation and updates `VMAlertmanagerConfig` `Status` field with error cause.
-
-Configs are filtered by selectors `configNamespaceSelector` and `configSelector` in `VMAlertmanager` CRD definition.
-For selecting rules from all namespaces you must specify it to empty value:
-
-```yaml
-spec:
-  configSelector: {}
-  configNamespaceSelector: {}
-```
-
-[VMAlertmanagerConfig](https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/) objects are
-generates part of [VMAlertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/) configuration.
-
-For filtering rules `VMAlertmanager` uses selectors `configNamespaceSelector` and `configSelector`.
-It allows configuring rules access control across namespaces and different environments.
-Specification of selectors you can see in [this doc](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.27/#labelselector-v1-meta).
-
-In addition to the above selectors, the filtering of objects in a cluster is affected by the field `selectAllByDefault`
-of `VMAlertmanager` spec and environment variable `WATCH_NAMESPACE` for operator.
-
-Following rules are applied:
-
-- If `configNamespaceSelector` and `configSelector` are both undefined, nothing is selected. Setting `spec.selectAllByDefault: true` selects all VMAlertmanagerConfigs.
-- If `configNamespaceSelector` is defined and `configSelector` is undefined, all VMAlertmanagerConfigs in the namespaces matched by `configNamespaceSelector` are selected.
-- If `configNamespaceSelector` is undefined and `configSelector` is defined, VMAlertmanagerConfigs matching `configSelector` in the `VMAlertmanager` namespace are selected.
-- If `configNamespaceSelector` and `configSelector` are both defined, VMAlertmanagerConfigs matching `configSelector` in the namespaces matched by `configNamespaceSelector` are selected.
-- `selectAllByDefault` has an effect only when both `configNamespaceSelector` and `configSelector` are undefined.
-- An empty `configNamespaceSelector` (`{}`) matches all namespaces. If `configNamespaceSelector` matches no namespaces, nothing is selected.
-- If the operator's `WATCH_NAMESPACE` is set, `configNamespaceSelector` is ignored and VMAlertmanagerConfigs are selected from all watched namespaces, not only from the `VMAlertmanager` namespace. This also applies when only `configSelector` is defined.
-
-Below is a more visual and detailed view:
-
-| `configNamespaceSelector` | `configSelector` | `selectAllByDefault` | `WATCH_NAMESPACE` | Selected objects                                                                                       |
-|---------------------------|------------------|----------------------|-------------------|--------------------------------------------------------------------------------------------------------|
-| undefined                 | undefined        | false                | *any*             | nothing                                                                                                |
-| undefined                 | undefined        | **true**             | undefined         | all VMAlertmanagerConfigs in the cluster                                                               |
-| **defined**               | undefined        | *any*                | undefined         | all VMAlertmanagerConfigs in the namespaces matched by `configNamespaceSelector`                       |
-| undefined                 | **defined**      | *any*                | undefined         | VMAlertmanagerConfigs matching `configSelector` in the `VMAlertmanager` namespace                      |
-| **defined**               | **defined**      | *any*                | undefined         | VMAlertmanagerConfigs matching `configSelector` in the namespaces matched by `configNamespaceSelector` |
-| undefined                 | undefined        | **true**             | **defined**       | all VMAlertmanagerConfigs in the watched namespaces                                                    |
-| **defined**               | undefined        | *any*                | **defined**       | all VMAlertmanagerConfigs in the watched namespaces                                                    |
-| *any*                     | **defined**      | *any*                | **defined**       | VMAlertmanagerConfigs matching `configSelector` in the watched namespaces                              |
-
-More details about `WATCH_NAMESPACE` variable you can read in [this doc](https://docs.victoriametrics.com/operator/configuration/#namespaced-mode).
-
-Here are some examples of `VMAlertmanager` configuration with selectors:
-
-```yaml
-# select all config objects in the cluster
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMAlertmanager
-metadata:
-  name: vmalertmanager-select-all
-spec:
-  # ...
   selectAllByDefault: true
+```
 
----
+Select everything in the namespace `my-namespace`:
 
-# select all config objects in specific namespace (my-namespace)
+```yaml
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMAlertmanager
 metadata:
-  name: vmalertmanager-select-ns
+  name: select-namespace
 spec:
-  # ...
   configNamespaceSelector:
     matchLabels:
       kubernetes.io/metadata.name: my-namespace
 ```
 
-### Extra configuration files
+#### Selection rules
 
-`VMAlertmanager` specification has the following fields, that can be used to configure without editing raw configuration file:
+| `spec.configNamespaceSelector` | `spec.configSelector` | `spec.selectAllByDefault` | Selected `VMAlertmanagerConfig` resources |
+|---|---|---|---|
+| unset | unset | `false` (default) | none |
+| unset | unset | `true` | all in the cluster |
+| set | unset | any | all in the matching namespaces |
+| unset | set | any | with matching labels in the `VMAlertmanager` namespace |
+| set | set | any | with matching labels in the matching namespaces |
 
-- `spec.templates` - list of keys in `ConfigMaps`, that contains template files for `alertmanager`, e.g.:
+If the operator runs in [namespaced mode](https://docs.victoriametrics.com/operator/configuration/#namespaced-mode) with the `WATCH_NAMESPACE` variable,
+`spec.configNamespaceSelector` is not used for filtering. In the last four rows, resources are selected from all the watched namespaces,
+not only from the `VMAlertmanager` namespace.
 
-  ```yaml
-  apiVersion: operator.victoriametrics.com/v1beta1
-  kind: VMAlertmanager
-  metadata:
-    name: example
-  spec:
-    replicaCount: 2
-    templates:
-      - name: alertmanager-templates
-        key: my-template-1.tmpl
-      - name: alertmanager-templates
-        key: my-template-2.tmpl
-  ---
-  apiVersion: v1
-  kind: ConfigMap
-  metadata:
-    name: alertmanager-templates
-  data:
-      my-template-1.tmpl: |
-          {{ define "hello" -}}
-          hello, Victoria!
-          {{- end }}
-      my-template-2.tmpl: """
-  ```
+#### Limiting what the selected resources can match
 
-These templates will be automatically added to `VMAlertmanager` configuration and will be automatically reloaded on changes in source `ConfigMap`.
+By default, routes from a `VMAlertmanagerConfig` receive only the alerts with the label `namespace` equal to the namespace of that `VMAlertmanagerConfig`.
+See [Which alerts a VMAlertmanagerConfig receives](https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/#which-alerts-it-receives).
+The following `VMAlertmanager` fields change it:
 
-- `spec.configMaps` - list of `ConfigMap` names (in the same namespace) that will be mounted at `VMAlertmanager`
-  workload and will be automatically reloaded on changes in source `ConfigMap`. Mount path is `/etc/vm/configs/<configmap-name>`.
+| Field | Effect |
+|---|---|
+| `spec.enforcedNamespaceLabel` | Use another label instead of `namespace` in routes, for example `tenant` |
+| `spec.disableNamespaceMatcher: true` | Don't add the namespace matcher. It cannot be combined with `spec.enforcedNamespaceLabel` |
+| `spec.enforcedTopRouteMatchers` | Add more [matchers](https://prometheus.io/docs/alerting/latest/configuration/#matcher) to the top route of every selected resource |
+| `spec.disableRouteContinueEnforce: true` | Use `continue` from the top route as is. By default the operator sets it to `true` |
 
-### Behavior without provided config
+<a id="behavior-without-provided-config"></a>
 
-If no configuration is provided, operator configures stub configuration with blackhole route.
+### Configuration precedence
 
-## High Availability
+1. If `spec.configSecret` is set, the `Secret` is the base configuration and `spec.configRawYaml` is ignored. They are never merged.
+1. Otherwise, `spec.configRawYaml` is the base configuration.
+1. The selected `VMAlertmanagerConfig` resources are added to the base. They extend it and never replace anything in it:
+   - routes are appended after the child routes of the base root route;
+   - receivers and time intervals are added with the `<namespace>-<name>-` prefix, so the same names in different resources don't conflict;
+   - inhibition rules are appended to the base rules.
+1. If the base configuration has no `route`, the operator adds a root route to the `blackhole` receiver, which sends no notifications.
+   With no configuration at all, every alert is dropped this way.
 
-The final step of the high availability scheme is Alertmanager, when an alert triggers, actually fire alerts against *all* instances of an Alertmanager cluster.
+Alertmanager checks child routes in order. An alert matched by a child route of the base configuration
+doesn't reach the `VMAlertmanagerConfig` routes unless that child route has `continue: true`.
 
-The Alertmanager, starting with the `v0.5.0` release, ships with a high availability mode.
-It implements a gossip protocol to synchronize instances of an Alertmanager cluster
-regarding notifications that have been sent out, to prevent duplicate notifications.
-It is an AP (available and partition tolerant) system. Being an AP system means that notifications are guaranteed to be sent at least once.
+To see the final configuration, run:
 
-The Victoria Metrics Operator ensures that Alertmanager clusters are properly configured to run highly available on Kubernetes.
+```sh
+kubectl get secret vmalertmanager-example-config -o jsonpath='{.data.alertmanager\.yaml\.gz}' | base64 -d | gunzip
+```
 
-When `spec.replicaCount` is greater than 1, the operator sets `--cluster.label=<namespace>/<name>`, so replicas reject gossip
-messages from other Alertmanager clusters, e.g. when a pod IP is reused by a pod of another `VMAlertmanager`.
-The label requires Alertmanager v0.26.0 or newer. To remove it, set `spec.extraArgs: {cluster.label: ""}`. It isn't set when `spec.additionalPeers` is used, since those peers
-may run without a label. In this case, set the same label on all peers with `spec.extraArgs`:
+<a id="extra-configuration-files"></a>
+
+### Notification templates and extra files
+
+Use `spec.templates` to load [notification templates](https://prometheus.io/docs/alerting/latest/notifications/) from `ConfigMaps` in the same namespace.
+The operator mounts them and adds them to the Alertmanager configuration:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-templates
+data:
+  hello.tmpl: |
+    {{ define "hello" -}}
+    hello, Victoria!
+    {{- end }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlertmanager
+metadata:
+  name: example
+spec:
+  templates:
+    - name: alertmanager-templates
+      key: hello.tmpl
+```
+
+Use `spec.configMaps` to mount other files. Each `ConfigMap` is mounted at `/etc/vm/configs/<configmap-name>`.
+Alertmanager is reloaded when the `ConfigMaps` from both fields change.
+
+### Persistent storage
+
+Silences and the notification log are lost when a pod is recreated, unless `spec.storage` is set:
+
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlertmanager
+metadata:
+  name: example
+spec:
+  storage:
+    volumeClaimTemplate:
+      spec:
+        resources:
+          requests:
+            storage: 2Gi
+```
+
+Data is kept for `120h` by default. Change it with `spec.retention`.
+
+<a id="customizing-service-type-or-port"></a>
+
+### Service type and port
+
+The default `Service` is headless (`clusterIP: None`), because replicas find each other through per-pod DNS records.
+To expose Alertmanager in another way, add a second `Service` with `spec.serviceSpec`:
+
+```yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlertmanager
+metadata:
+  name: example
+spec:
+  serviceSpec:
+    spec:
+      type: LoadBalancer
+```
+
+To change the default `Service` instead of adding another one, set `spec.serviceSpec.useAsDefault: true`:
+
+- without `spec.serviceSpec.spec.type`, the `Service` is patched and stays headless;
+- with `spec.serviceSpec.spec.type`, it is replaced with a regular `Service`. Set `spec.serviceSpec.spec.clusterIP: None` to keep it headless.
+
+## High availability
+
+Set `spec.replicaCount` to 2 or more. The operator joins the replicas into one Alertmanager cluster.
+They tell each other which notifications have been sent, so each notification is normally sent once.
+If the replicas lose contact with each other, you can get duplicates, but not missed notifications.
+
+`VMAlert` must send alerts to **every** replica, not to one of them through a load balancer.
+Set all of them at `spec.notifiers` or let `VMAlert` discover them.
+See [VMAlert high availability](https://docs.victoriametrics.com/operator/resources/vmalert/#high-availability) for both examples.
+
+### Peers outside of the cluster
+
+Add Alertmanagers that aren't managed by this resource with `spec.additionalPeers`.
+
+With more than one replica the operator sets `--cluster.label=<namespace>/<name>`, so replicas reject messages from other Alertmanager clusters,
+for example when a pod IP is reused. This needs Alertmanager v0.26.0 or newer.
+The operator doesn't set the label when `spec.additionalPeers` is used, since those peers may run without it.
+In this case, set the same label on all peers:
 
 ```yaml
 apiVersion: operator.victoriametrics.com/v1beta1
@@ -254,33 +326,12 @@ spec:
     cluster.label: example-alertmanager
 ```
 
-## Customizing service type or port
-
-By default `VMAlertmanager`'s `Service` is headless (`clusterIP: None`), which is required for gossip-based
-peer discovery between replicas. Use `spec.serviceSpec` to change the service type or port:
-
-```yaml
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMAlertmanager
-metadata:
-  name: example
-spec:
-  replicaCount: 2
-  serviceSpec:
-    spec:
-      type: LoadBalancer
-```
-
-> **Note**: the default `Service` is headless (`clusterIP: None`), replicas discover each other through its
-> per-pod DNS records. Defining `spec.type` together with `useAsDefault: true` replaces it with a regular
-> `Service`. Omit `spec.type` to only patch the default `Service` while keeping it headless, or
-> set `spec.clusterIP: None` to keep it headless while defining `spec.type`. The example above omits
-> `useAsDefault` entirely, so it creates an additional, separate `Service` and leaves the default one
-> untouched.
+To remove the label, set `spec.extraArgs: {cluster.label: ""}`.
 
 ## Version management
 
-To set `VMAlertmanager` version add `spec.image.tag` name from [releases](https://github.com/VictoriaMetrics/VictoriaMetrics/releases)
+Set the [Alertmanager version](https://github.com/prometheus/alertmanager/releases) at `spec.image.tag`.
+The default version comes from the [VM_VMALERTMANAGER_ALERTMANAGERVERSION](https://docs.victoriametrics.com/operator/configuration/#variables-vm-vmalertmanager-alertmanagerversion) operator variable.
 
 ```yaml
 apiVersion: operator.victoriametrics.com/v1beta1
@@ -290,70 +341,15 @@ metadata:
 spec:
   image:
     repository: prom/alertmanager
-    tag: v0.25.0
-    pullPolicy: Always
-  # ...
-```
-
-Also, you can specify `imagePullSecrets` if you are pulling images from private repo:
-
-```yaml
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMAlertmanager
-metadata:
-  name: example
-spec:
-  image:
-    repository: prom/alertmanager
-    tag: v0.25.0
-    pullPolicy: Always
+    tag: v0.35.1
+  # only for private registries
   imagePullSecrets:
     - name: my-repo-secret
-# ...
 ```
 
 ## Resource management
 
-You can specify resources for each `VMAlertManager` resource in the `spec` section of the `VMAlertManager` CRD.
-
-```yaml
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMAlertManager
-metadata:
-  name: resources-example
-spec:
-    # ...
-    resources:
-        requests:
-          memory: "64Mi"
-          cpu: "250m"
-        limits:
-          memory: "128Mi"
-          cpu: "500m"
-    # ...
-```
-
-If these parameters are not specified, then,
-by default all `VMAlertManager` pods have resource requests and limits from the default values of the following [operator parameters](https://docs.victoriametrics.com/operator/configuration/):
-
-- `VM_VMALERTMANAGER_RESOURCE_LIMIT_MEM` - default memory limit for `VMAlertManager` pods,
-- `VM_VMALERTMANAGER_RESOURCE_LIMIT_CPU` - default memory limit for `VMAlertManager` pods,
-- `VM_VMALERTMANAGER_RESOURCE_REQUEST_MEM` - default memory limit for `VMAlertManager` pods,
-- `VM_VMALERTMANAGER_RESOURCE_REQUEST_CPU` - default memory limit for `VMAlertManager` pods.
-
-These default parameters will be used if:
-
-- `VM_VMALERTMANAGER_USEDEFAULTRESOURCES` is set to `true` (default value),
-- `VMAlertManager` CR doesn't have `resources` field in `spec` section.
-
-Field `resources` in `VMAlertManager` spec have higher priority than operator parameters.
-
-If you set `VM_VMALERTMANAGER_USEDEFAULTRESOURCES` to `false` and don't specify `resources` in `VMAlertManager` CRD,
-then `VMAlertManager` pods will be created without resource requests and limits.
-
-Also, you can specify requests without limits - in this case default values for limits will not be used.
-
-## Examples
+Set requests and limits of the Alertmanager container at `spec.resources`:
 
 ```yaml
 apiVersion: operator.victoriametrics.com/v1beta1
@@ -361,17 +357,63 @@ kind: VMAlertmanager
 metadata:
   name: example
 spec:
-  replicaCount: 1
-  configRawYaml: |
-        global:
-          resolve_timeout: 5m
-        route:
-          group_wait: 30s
-          group_interval: 5m
-          repeat_interval: 12h
-          receiver: 'webhook'
-        receivers:
-        - name: 'webhook'
-          webhook_configs:
-          - url: 'http://localhost:30502/'
+  resources:
+    requests:
+      memory: 64Mi
+      cpu: 250m
+    limits:
+      memory: 128Mi
+      cpu: 500m
 ```
+
+Without `spec.resources`, the operator uses the values of these [variables](https://docs.victoriametrics.com/operator/configuration/#environment-variables):
+
+| Variable | Default |
+|---|---|
+| `VM_VMALERTMANAGER_RESOURCE_REQUEST_MEM` | `56Mi` |
+| `VM_VMALERTMANAGER_RESOURCE_REQUEST_CPU` | `30m` |
+| `VM_VMALERTMANAGER_RESOURCE_LIMIT_MEM` | `256Mi` |
+| `VM_VMALERTMANAGER_RESOURCE_LIMIT_CPU` | `100m` |
+
+Set `VM_VMALERTMANAGER_USEDEFAULTRESOURCES=false` to run pods without default requests and limits.
+If you set only requests at `spec.resources`, no default limits are added.
+
+## Troubleshooting
+
+Start with the status. `status.reason` has the error when `status.updateStatus` is `failed`:
+
+```sh
+kubectl get vmalertmanager example -o jsonpath='{.status.updateStatus}{"\n"}{.status.reason}{"\n"}'
+```
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| No notifications, alerts are visible in the Alertmanager UI | The alerts go to the `blackhole` receiver, because no route matches them or there is no base configuration | Check the [final configuration](https://docs.victoriametrics.com/operator/resources/vmalertmanager/#configuration-precedence) |
+| `spec.configRawYaml` has no effect | `spec.configSecret` is also set | Remove one of them |
+| `spec.configSecret` has no effect | The `Secret` doesn't exist in the `VMAlertmanager` namespace. The operator logs `default config is used` | Create the `Secret` in the same namespace |
+| Status has `cannot find alertmanager config key` | The `Secret` has no `alertmanager.yaml` key | Rename the key |
+| Routes from a `VMAlertmanagerConfig` are missing | It isn't selected, or it is invalid and was skipped | See [VMAlertmanagerConfig troubleshooting](https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/#troubleshooting) |
+| Duplicate notifications with several replicas | Replicas can't reach each other on port `9094` (TCP and UDP) | Check network policies |
+
+## Examples
+
+More manifests are available in the operator repository:
+
+- [persistent storage and configuration from a Secret](https://github.com/VictoriaMetrics/operator/blob/master/config/examples/vmalertmanager.yaml)
+- [TLS for the web server](https://github.com/VictoriaMetrics/operator/blob/master/config/examples/vmalertmanager_web_tls.yaml)
+- [mTLS with cert-manager](https://github.com/VictoriaMetrics/operator/blob/master/config/examples/vmalertmanager_with_mtls.yaml)
+
+## Related resources
+
+- [VMAlertmanagerConfig](https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/) defines routes and receivers for one namespace
+- [VMAlert](https://docs.victoriametrics.com/operator/resources/vmalert/) evaluates alerting rules and sends alerts to Alertmanager
+- [VMRule](https://docs.victoriametrics.com/operator/resources/vmrule/) defines alerting rules
+- [Quick start: alerting](https://docs.victoriametrics.com/operator/quick-start/#alerting) sets up all of them together
+
+<a id="specification"></a>
+
+## API reference
+
+- [VMAlertmanagerSpec](https://docs.victoriametrics.com/operator/api/#v1beta1-vmalertmanagerspec) lists all the fields
+
+If there is no field for the Alertmanager flag you need, set the flag with [extra arguments](https://docs.victoriametrics.com/operator/resources/#extra-arguments).

@@ -19,6 +19,7 @@ package operator
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/go-logr/logr"
@@ -95,8 +96,17 @@ func (r *VMDistributedReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return
 	}
 	r.Client.Scheme().Default(&instance)
-	result, err = reconcileAndTrackStatus(ctx, r.Client, instance.DeepCopy(), r.name, func() (ctrl.Result, error) {
-		if err := vmdistributed.CreateOrUpdate(ctx, &instance, r); err != nil {
+	statusObj := instance.DeepCopy()
+	result, err = reconcileAndTrackStatus(ctx, r.Client, statusObj, r.name, func() (ctrl.Result, error) {
+		err := vmdistributed.CreateOrUpdate(ctx, &instance, r)
+		// CreateOrUpdate sets lagging zones on instance, copy them to statusObj.
+		// reconcileAndTrackStatus also skips saving the status if updateStatus doesn't change,
+		// so reset updateStatus to make sure changed lagging zones are saved.
+		if !slices.Equal(statusObj.Status.LaggingZones, instance.Status.LaggingZones) {
+			statusObj.Status.LaggingZones = instance.Status.LaggingZones
+			statusObj.Status.UpdateStatus = ""
+		}
+		if err != nil {
 			return result, fmt.Errorf("VMDistributed %s update failed: %w", instance.Name, err)
 		}
 
@@ -104,6 +114,11 @@ func (r *VMDistributedReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	})
 	if err == nil {
 		result.RequeueAfter = r.BaseConf.ResyncAfterDuration()
+		if lz := instance.Spec.ZoneCommon.LaggingZones; lz.IsEnabled() && !instance.Paused() {
+			if result.RequeueAfter == 0 || result.RequeueAfter > lz.CheckInterval.Duration {
+				result.RequeueAfter = lz.CheckInterval.Duration
+			}
+		}
 	}
 	return
 }

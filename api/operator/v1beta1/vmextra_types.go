@@ -1907,3 +1907,14 @@ func (bs *BytesString) String() string {
 	}
 	return string(*bs)
 }
+
+// Bytes returns the number of bytes defined by bs
+func (bs *BytesString) Bytes() (int64, error) {
+	if bs == nil || len(*bs) == 0 {
+		return 0, nil
+	}
+	if !bytesStringRe.MatchString(string(*bs)) {
+		return 0, fmt.Errorf("bytes value=%q must match pattern=%q", string(*bs), bytesStringRe)
+	}
+	return flagutil.ParseBytes(string(*bs))
+}

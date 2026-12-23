@@ -56277,6 +56277,36 @@ spec:
               zoneCommon:
                 description: ZoneCommon defines common properties for all zones
                 properties:
+                  laggingZones:
+                    description: |-
+                      LaggingZones configures detection of zones, which have too much data pending in VMAgent persistent queues,
+                      and changes routing of read requests to them at VMAuth.
+                    properties:
+                      checkInterval:
+                        description: |-
+                          CheckInterval defines how often persistent queues are checked. Default is 30s.
+                          Queues are checked at the start of each reconcile, so checks are delayed while zones are updated.
+                        type: string
+                      enabled:
+                        description: Enabled enables detection of lagging zones. Requires
+                          vmauth to be enabled.
+                        type: boolean
+                      mode:
+                        description: |-
+                          Mode defines how read requests are routed to lagging zones:
+                          deprioritize (default) moves them to the end of the VMAuth read backends list, so they serve reads only if other zones are unavailable;
+                          exclude removes them from the VMAuth read backends list, even if all zones are lagging.
+                        enum:
+                        - deprioritize
+                        - exclude
+                        type: string
+                      thresholdBytes:
+                        description: |-
+                          ThresholdBytes defines the size of pending data, above which a zone is lagging.
+                          A zone update also waits until pending data is at or below this value before the zone serves reads again.
+                          Default is 0.
+                        x-kubernetes-preserve-unknown-fields: true
+                    type: object
                   readyTimeout:
                     description: ReadyTimeout is the readiness timeout for each zone
                       update.
@@ -61603,6 +61633,13 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              laggingZones:
+                description: |-
+                  LaggingZones contains names of zones, which were lagging during the last check.
+                  See spec.zoneCommon.laggingZones.
+                items:
+                  type: string
+                type: array
               lastAppliedSpec:
                 x-kubernetes-preserve-unknown-fields: true
               observedGeneration:

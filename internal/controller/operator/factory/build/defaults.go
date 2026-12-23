@@ -80,6 +80,19 @@ func addVMDistributedDefaults(objI any) {
 			Duration: 1 * time.Minute,
 		}
 	}
+	if lz := cr.Spec.ZoneCommon.LaggingZones; lz != nil {
+		if len(lz.Mode) == 0 {
+			lz.Mode = vmv1alpha1.VMDistributedLaggingZonesModeDeprioritize
+		}
+		if lz.CheckInterval == nil {
+			lz.CheckInterval = &metav1.Duration{
+				Duration: 30 * time.Second,
+			}
+		}
+		if lz.ThresholdBytes == nil {
+			lz.ThresholdBytes = ptr.To(vmv1beta1.BytesString("0"))
+		}
+	}
 	if len(cr.Spec.BackendType) == 0 {
 		cr.Spec.BackendType = vmv1alpha1.VMDistributedBackendTypeVMCluster
 	}

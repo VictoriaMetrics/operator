@@ -429,3 +429,32 @@ func TestEnterpriseFeaturesWithAcceptEULA(t *testing.T) {
 	assert.NoError(t, (&VMBackup{}).validate(l))
 	assert.Error(t, (&VMBackup{}).validate(&License{}))
 }
+
+func TestBytesStringBytes(t *testing.T) {
+	f := func(s string, expected int64, isErr bool) {
+		t.Helper()
+		bs := BytesString(s)
+		got, err := bs.Bytes()
+		if isErr {
+			assert.Error(t, err)
+			return
+		}
+		assert.NoError(t, err)
+		assert.Equal(t, expected, got)
+	}
+	f("", 0, false)
+	f("1024", 1024, false)
+	f("1KB", 1000, false)
+	f("1kb", 1000, false)
+	f("100MiB", 100*1024*1024, false)
+	f("2GiB", 2*1024*1024*1024, false)
+	f("1TB", 1000*1000*1000*1000, false)
+	f("100Mi", 0, true)
+	f("-1", 0, true)
+	f("1.5GB", 0, true)
+
+	var nilBS *BytesString
+	got, err := nilBS.Bytes()
+	assert.NoError(t, err)
+	assert.Equal(t, int64(0), got)
+}

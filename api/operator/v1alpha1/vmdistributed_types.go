@@ -91,6 +91,51 @@ type VMDistributedZoneCommon struct {
 	// UpdatePause is the time the operator should wait between zone updates to ensure a smooth transition.
 	// +optional
 	UpdatePause *metav1.Duration `json:"updatePause,omitempty"`
+	// LaggingZones configures detection of zones, which have too much data pending in VMAgent persistent queues,
+	// and changes routing of read requests to them at VMAuth.
+	// +optional
+	LaggingZones *VMDistributedLaggingZones `json:"laggingZones,omitempty"`
+}
+
+// VMDistributedLaggingZonesMode defines how VMAuth routes read requests to lagging zones.
+type VMDistributedLaggingZonesMode string
+
+const (
+	// VMDistributedLaggingZonesModeDeprioritize moves lagging zones to the end of the VMAuth read backends list.
+	VMDistributedLaggingZonesModeDeprioritize VMDistributedLaggingZonesMode = "deprioritize"
+	// VMDistributedLaggingZonesModeExclude removes lagging zones from the VMAuth read backends list.
+	VMDistributedLaggingZonesModeExclude VMDistributedLaggingZonesMode = "exclude"
+)
+
+// +k8s:openapi-gen=true
+// VMDistributedLaggingZones defines detection of lagging zones.
+// A zone is lagging if the size of data pending in persistent queues for it, summed over all VMAgent pods, is above thresholdBytes.
+type VMDistributedLaggingZones struct {
+	// Enabled enables detection of lagging zones. Requires vmauth to be enabled.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+	// Mode defines how read requests are routed to lagging zones:
+	// deprioritize (default) moves them to the end of the VMAuth read backends list, so they serve reads only if other zones are unavailable;
+	// exclude removes them from the VMAuth read backends list, even if all zones are lagging.
+	// +optional
+	// +kubebuilder:validation:Enum=deprioritize;exclude
+	Mode VMDistributedLaggingZonesMode `json:"mode,omitempty"`
+	// CheckInterval defines how often persistent queues are checked. Default is 30s.
+	// Queues are checked at the start of each reconcile, so checks are delayed while zones are updated.
+	// +optional
+	CheckInterval *metav1.Duration `json:"checkInterval,omitempty"`
+	// ThresholdBytes defines the size of pending data, above which a zone is lagging.
+	// A zone update also waits until pending data is at or below this value before the zone serves reads again.
+	// Default is 0.
+	// +optional
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:pruning:PreserveUnknownFields
+	ThresholdBytes *vmv1beta1.BytesString `json:"thresholdBytes,omitempty"`
+}
+
+// IsEnabled returns true if lagging zones detection is enabled
+func (lz *VMDistributedLaggingZones) IsEnabled() bool {
+	return lz != nil && lz.Enabled
 }
 
 type VMDistributedTrafficMode string
@@ -377,6 +422,10 @@ type VMDistributedStatus struct {
 	// +kubebuilder:validation:Schemaless
 	// +kubebuilder:pruning:PreserveUnknownFields
 	LastAppliedSpec *VMDistributedSpec `json:"lastAppliedSpec,omitempty"`
+	// LaggingZones contains names of zones, which were lagging during the last check.
+	// See spec.zoneCommon.laggingZones.
+	// +optional
+	LaggingZones []string `json:"laggingZones,omitempty"`
 	// ParsingSpecError contents error with context if operator was failed to parse json object from kubernetes api server
 	ParsingSpecError string `json:"-" yaml:"-"`
 }
@@ -523,6 +572,19 @@ func (cr *VMDistributed) Validate() error {
 	}
 	if !isVMSingle && hasCommonVMSingle {
 		return fmt.Errorf("backendType=VMCluster is incompatible with zoneCommon.vmsingle configuration")
+	}
+	if lz := spec.ZoneCommon.LaggingZones; lz != nil {
+		if lz.IsEnabled() && !ptr.Deref(spec.VMAuth.Enabled, true) {
+			return fmt.Errorf("zoneCommon.laggingZones requires vmauth to be enabled, since lagging zones are routed by vmauth")
+		}
+		if lz.CheckInterval != nil && lz.CheckInterval.Duration <= 0 {
+			return fmt.Errorf("zoneCommon.laggingZones.checkInterval must be positive, got %s", lz.CheckInterval.Duration)
+		}
+		if lz.ThresholdBytes != nil {
+			if _, err := lz.ThresholdBytes.Bytes(); err != nil {
+				return fmt.Errorf("zoneCommon.laggingZones.thresholdBytes: %w", err)
+			}
+		}
 	}
 	for i := range spec.Zones {
 		zone := &spec.Zones[i]

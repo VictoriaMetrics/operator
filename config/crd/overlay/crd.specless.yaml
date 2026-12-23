@@ -1361,6 +1361,10 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              laggingZones:
+                items:
+                  type: string
+                type: array
               lastAppliedSpec:
                 x-kubernetes-preserve-unknown-fields: true
               observedGeneration:

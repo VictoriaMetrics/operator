@@ -15,10 +15,9 @@ import (
 )
 
 const (
-	httpTimeout                    = 10 * time.Second
-	defaultEndpointsUpdateInterval = 5 * time.Second
-	defaultMetricsCheckInterval    = 50 * time.Second
-	defaultStatusCheckInterval     = 5 * time.Second
+	httpTimeout                 = 10 * time.Second
+	defaultMetricsCheckInterval = 50 * time.Second
+	defaultStatusCheckInterval  = 5 * time.Second
 )
 
 // CreateOrUpdate handles VM deployment reconciliation.
@@ -44,6 +43,21 @@ func CreateOrUpdate(ctx context.Context, cr *vmv1alpha1.VMDistributed, rclient c
 	zs, err := getZones(ctx, rclient, cr)
 	if err != nil {
 		return fmt.Errorf("failed to build distributed zones VMDistributed=%s: %w", nsn.String(), err)
+	}
+
+	// Check lagging zones once per reconcile and change read routing before updating any zone,
+	// since zone updates can take a long time.
+	prevLaggingZones := cr.Status.LaggingZones
+	laggingChanged, err := zs.checkLaggingZones(ctx, rclient, cr)
+	if err != nil {
+		return fmt.Errorf("failed to check lagging zones VMDistributed=%s: %w", nsn.String(), err)
+	}
+	if laggingChanged {
+		if err := zs.updateLBWithTimeout(ctx, rclient, cr); err != nil {
+			// keep the status in line with VMAuth, so the next reconcile detects the change and retries the update
+			cr.Status.LaggingZones = prevLaggingZones
+			return fmt.Errorf("failed to update VMAuth LB for lagging zones VMDistributed=%s: %w", nsn.String(), err)
+		}
 	}
 
 	// Apply changes to VMClusters one by one if new spec needs to be applied

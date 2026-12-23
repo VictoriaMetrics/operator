@@ -1,6 +1,8 @@
 package vmdistributed
 
 import (
+	"slices"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
@@ -12,12 +14,27 @@ import (
 
 const defaultStubAddr = podutil.VMAuthDefaultStubAddr
 
-func vmBackendTargetRef(backends []vmBackend, kind string, paths []string, owner *metav1.OwnerReference, excludeIds ...int) vmv1beta1.TargetRef {
-	objects := make([]metav1.Object, 0, len(backends))
-	for i := range backends {
-		objects = append(objects, backends[i].obj)
+// vmBackendTargetRef builds the read targetRef for backends.
+// Backends marked in deprioritized are moved to the end of the list.
+func vmBackendTargetRef(backends []vmBackend, deprioritized []bool, kind string, paths []string, owner *metav1.OwnerReference, excludeIds ...int) vmv1beta1.TargetRef {
+	// VMAuthReadTargetRef lists objects in reverse order, so deprioritized backends must go first
+	order := make([]int, 0, len(backends))
+	for _, wantDeprioritized := range []bool{true, false} {
+		for i := range backends {
+			if (i < len(deprioritized) && deprioritized[i]) == wantDeprioritized {
+				order = append(order, i)
+			}
+		}
 	}
-	return podutil.VMAuthReadTargetRef(objects, kind, paths, owner, excludeIds...)
+	objects := make([]metav1.Object, 0, len(backends))
+	var orderedExcludeIds []int
+	for pos, i := range order {
+		objects = append(objects, backends[i].obj)
+		if slices.Contains(excludeIds, i) {
+			orderedExcludeIds = append(orderedExcludeIds, pos)
+		}
+	}
+	return podutil.VMAuthReadTargetRef(objects, kind, paths, owner, orderedExcludeIds...)
 }
 
 func vmAgentTargetRef(vmAgents []*vmv1beta1.VMAgent, owner *metav1.OwnerReference, excludeIds ...int) vmv1beta1.TargetRef {
@@ -58,6 +75,19 @@ func buildVMAuthLB(cr *vmv1alpha1.VMDistributed, zs *zones, exclusions ...zoneEx
 			writeExcludeIds = append(writeExcludeIds, e.idx)
 		}
 	}
+	var deprioritized []bool
+	if lz := cr.Spec.ZoneCommon.LaggingZones; lz.IsEnabled() {
+		switch lz.Mode {
+		case vmv1alpha1.VMDistributedLaggingZonesModeExclude:
+			for i, lagging := range zs.lagging {
+				if lagging {
+					readExcludeIds = append(readExcludeIds, i)
+				}
+			}
+		default:
+			deprioritized = zs.lagging
+		}
+	}
 	for i, mode := range zs.trafficModes {
 		switch mode {
 		case vmv1alpha1.VMDistributedTrafficModeReadOnly:
@@ -82,7 +112,7 @@ func buildVMAuthLB(cr *vmv1alpha1.VMDistributed, zs *zones, exclusions ...zoneEx
 	}
 	var targetRefs []vmv1beta1.TargetRef
 	targetRefs = append(targetRefs, vmAgentTargetRef(zs.vmagents, &owner, writeExcludeIds...))
-	targetRefs = append(targetRefs, vmBackendTargetRef(zs.backends, kind, paths, &owner, readExcludeIds...))
+	targetRefs = append(targetRefs, vmBackendTargetRef(zs.backends, deprioritized, kind, paths, &owner, readExcludeIds...))
 
 	vmAuth.Spec.DefaultTargetRefs = targetRefs
 	// Force-enabled regardless of user overrides, so zone rotation only proceeds once vmauth

@@ -47,9 +47,10 @@ func TestVMBackendTargetRef(t *testing.T) {
 	}
 
 	type opts struct {
-		clusters   []*vmv1beta1.VMCluster
-		excludeIds []int
-		wantNames  []string
+		clusters      []*vmv1beta1.VMCluster
+		excludeIds    []int
+		deprioritized []bool
+		wantNames     []string
 	}
 
 	f := func(o opts) {
@@ -58,7 +59,7 @@ func TestVMBackendTargetRef(t *testing.T) {
 		for i, c := range o.clusters {
 			backends[i] = vmBackend{obj: c}
 		}
-		ref := vmBackendTargetRef(backends, "VMCluster/vmselect", []string{"/select/.+", "/admin/tenants", "/flags", "/metrics"}, &owner, o.excludeIds...)
+		ref := vmBackendTargetRef(backends, o.deprioritized, "VMCluster/vmselect", []string{"/select/.+", "/admin/tenants", "/flags", "/metrics"}, &owner, o.excludeIds...)
 		var gotNames []string
 		for _, nsn := range ref.CRD.Objects {
 			gotNames = append(gotNames, nsn.Name)
@@ -85,6 +86,51 @@ func TestVMBackendTargetRef(t *testing.T) {
 		},
 		excludeIds: []int{0},
 		wantNames:  []string{"zone-gen1", "zone-gen3"},
+	})
+
+	// deprioritized zones go last
+	f(opts{
+		clusters: []*vmv1beta1.VMCluster{
+			makeCluster("zone-gen5", 5),
+			makeCluster("zone-gen3", 3),
+			makeCluster("zone-gen1", 1),
+		},
+		deprioritized: []bool{false, false, true},
+		wantNames:     []string{"zone-gen3", "zone-gen5", "zone-gen1"},
+	})
+
+	// several deprioritized zones keep their relative order
+	f(opts{
+		clusters: []*vmv1beta1.VMCluster{
+			makeCluster("zone-gen5", 5),
+			makeCluster("zone-gen3", 3),
+			makeCluster("zone-gen1", 1),
+		},
+		deprioritized: []bool{true, false, true},
+		wantNames:     []string{"zone-gen3", "zone-gen1", "zone-gen5"},
+	})
+
+	// excluded ids refer to the original indexes of deprioritized zones
+	f(opts{
+		clusters: []*vmv1beta1.VMCluster{
+			makeCluster("zone-gen5", 5),
+			makeCluster("zone-gen3", 3),
+			makeCluster("zone-gen1", 1),
+		},
+		deprioritized: []bool{false, false, true},
+		excludeIds:    []int{0},
+		wantNames:     []string{"zone-gen3", "zone-gen1"},
+	})
+
+	// all zones are deprioritized
+	f(opts{
+		clusters: []*vmv1beta1.VMCluster{
+			makeCluster("zone-gen5", 5),
+			makeCluster("zone-gen3", 3),
+			makeCluster("zone-gen1", 1),
+		},
+		deprioritized: []bool{true, true, true},
+		wantNames:     []string{"zone-gen1", "zone-gen3", "zone-gen5"},
 	})
 
 	// clusters with zero CreationTimestamp (not yet created) are skipped
@@ -247,6 +293,112 @@ func TestBuildVMAuthLBZoneOrder(t *testing.T) {
 		exclusions:       []zoneExclusion{{idx: 1, write: true}},
 		wantClusterNames: []string{"zone-gen1", "zone-gen3", "zone-gen5"},
 		wantAgentNames:   []string{"zone-gen5", "zone-gen1"},
+	})
+}
+
+func TestBuildVMAuthLBLaggingZones(t *testing.T) {
+	now := metav1.Now()
+	type opts struct {
+		laggingZones *vmv1alpha1.VMDistributedLaggingZones
+		lagging      []bool
+		trafficModes []vmv1alpha1.VMDistributedTrafficMode
+		wantRead     []string
+		wantStatic   bool
+		wantWrite    []string
+	}
+	f := func(o opts) {
+		t.Helper()
+		cr := &vmv1alpha1.VMDistributed{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "operator.victoriametrics.com/v1alpha1", Kind: "VMDistributed"},
+			ObjectMeta: metav1.ObjectMeta{Name: "test-dist", Namespace: "ns"},
+			Spec: vmv1alpha1.VMDistributedSpec{
+				ZoneCommon: vmv1alpha1.VMDistributedZoneCommon{LaggingZones: o.laggingZones},
+			},
+		}
+		owner := cr.AsOwner()
+		meta := func(name string) metav1.ObjectMeta {
+			return metav1.ObjectMeta{Name: name, Namespace: "ns", CreationTimestamp: now, OwnerReferences: []metav1.OwnerReference{owner}}
+		}
+		zs := newTestLBZones(
+			[]*vmv1beta1.VMAgent{{ObjectMeta: meta("a")}, {ObjectMeta: meta("b")}, {ObjectMeta: meta("c")}},
+			[]*vmv1beta1.VMCluster{{ObjectMeta: meta("a")}, {ObjectMeta: meta("b")}, {ObjectMeta: meta("c")}},
+			nil,
+		)
+		zs.lagging = o.lagging
+		zs.trafficModes = o.trafficModes
+		vmAuth := buildVMAuthLB(cr, zs)
+		assert.NotNil(t, vmAuth)
+		names := func(ref vmv1beta1.TargetRef) []string {
+			if ref.CRD == nil {
+				return nil
+			}
+			var result []string
+			for _, nsn := range ref.CRD.Objects {
+				result = append(result, nsn.Name)
+			}
+			return result
+		}
+		write, read := vmAuth.Spec.DefaultTargetRefs[0], vmAuth.Spec.DefaultTargetRefs[1]
+		assert.Equal(t, o.wantWrite, names(write))
+		assert.Equal(t, o.wantRead, names(read))
+		if o.wantStatic {
+			assert.Equal(t, &vmv1beta1.StaticRef{URL: defaultStubAddr}, read.Static)
+		} else {
+			assert.Nil(t, read.Static)
+		}
+	}
+
+	// disabled: lagging state is ignored
+	f(opts{
+		laggingZones: &vmv1alpha1.VMDistributedLaggingZones{Mode: vmv1alpha1.VMDistributedLaggingZonesModeExclude},
+		lagging:      []bool{false, false, true},
+		wantRead:     []string{"c", "b", "a"},
+		wantWrite:    []string{"a", "b", "c"},
+	})
+
+	// deprioritize: lagging zone is moved to the end of the read list, writes are not affected
+	f(opts{
+		laggingZones: &vmv1alpha1.VMDistributedLaggingZones{Enabled: true, Mode: vmv1alpha1.VMDistributedLaggingZonesModeDeprioritize},
+		lagging:      []bool{false, false, true},
+		wantRead:     []string{"b", "a", "c"},
+		wantWrite:    []string{"a", "b", "c"},
+	})
+
+	// deprioritize all zones
+	f(opts{
+		laggingZones: &vmv1alpha1.VMDistributedLaggingZones{Enabled: true, Mode: vmv1alpha1.VMDistributedLaggingZonesModeDeprioritize},
+		lagging:      []bool{true, true, true},
+		wantRead:     []string{"c", "b", "a"},
+		wantWrite:    []string{"a", "b", "c"},
+	})
+
+	// deprioritize respects traffic modes
+	f(opts{
+		laggingZones: &vmv1alpha1.VMDistributedLaggingZones{Enabled: true, Mode: vmv1alpha1.VMDistributedLaggingZonesModeDeprioritize},
+		lagging:      []bool{true, false, false},
+		trafficModes: []vmv1alpha1.VMDistributedTrafficMode{
+			vmv1alpha1.VMDistributedTrafficModeReadWrite,
+			vmv1alpha1.VMDistributedTrafficModeReadWrite,
+			vmv1alpha1.VMDistributedTrafficModeWriteOnly,
+		},
+		wantRead:  []string{"b", "a"},
+		wantWrite: []string{"a", "b", "c"},
+	})
+
+	// exclude: lagging zone is removed from the read list, writes are not affected
+	f(opts{
+		laggingZones: &vmv1alpha1.VMDistributedLaggingZones{Enabled: true, Mode: vmv1alpha1.VMDistributedLaggingZonesModeExclude},
+		lagging:      []bool{true, false, false},
+		wantRead:     []string{"c", "b"},
+		wantWrite:    []string{"a", "b", "c"},
+	})
+
+	// exclude all zones: reads are routed to the stub
+	f(opts{
+		laggingZones: &vmv1alpha1.VMDistributedLaggingZones{Enabled: true, Mode: vmv1alpha1.VMDistributedLaggingZonesModeExclude},
+		lagging:      []bool{true, true, true},
+		wantStatic:   true,
+		wantWrite:    []string{"a", "b", "c"},
 	})
 }
 

@@ -55,6 +55,21 @@ Now, install:
 - VictoriaMetrics [storage](https://docs.victoriametrics.com/operator/quick-start/#storage)
 - VictoriaMetrics [agent and demo-app](https://docs.victoriametrics.com/operator/quick-start/#scraping)
 
+
+# Ambient mode
+
+In [ambient mode](https://istio.io/latest/docs/ambient/overview/), Istio handles network traffic management using a proxy on each node (Layer 4) 
+and optionally another proxy for each namespace (Layer 7).
+You don't need to make any changes to your applications or VictoriaMetrics pods if you're using ambient mode. 
+So, you can skip the next sections as they solely related to [sidecar mode](https://istio.io/latest/docs/setup/).
+
+Label the namespaces of VictoriaMetrics components, the operator (assuming it's running in the `vm-operator` namespace) and the clients to add them to the mesh:
+
+```sh
+kubectl label namespace vm istio.io/dataplane-mode=ambient;
+kubectl label namespace vm-operator istio.io/dataplane-mode=ambient;
+```
+
 # Permissive policy
 
 Everything should work without any changes as long as both 
@@ -330,21 +345,6 @@ The traffic would be encrypted twice: the sidecar can't read the inner TLS strea
 Let the sidecar encrypt the traffic and keep the application ports plain.
 If you must keep application-level TLS on a port, set `appProtocol: https` (or `tcp`) on it with `serviceSpec`,
 so the sidecar doesn't try to parse the encrypted stream as HTTP.
-
-
-# Ambient mode
-
-In [ambient mode](https://istio.io/latest/docs/ambient/overview/), Istio handles network traffic management using a proxy on each node (Layer 4) 
-and optionally another proxy for each namespace (Layer 7).
-You don't need to make any changes to your applications or VictoriaMetrics pods if you're using ambient mode. 
-So, you can skip the next sections as they solely related to [sidecar mode](https://istio.io/latest/docs/setup/).
-
-Label the namespaces of VictoriaMetrics components, the operator (assuming it's running in the `vm-operator` namespace) and the clients to add them to the mesh:
-
-```sh
-kubectl label namespace vm istio.io/dataplane-mode=ambient;
-kubectl label namespace vm-operator istio.io/dataplane-mode=ambient;
-```
 
 # VMCluster
 

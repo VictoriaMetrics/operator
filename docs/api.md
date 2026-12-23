@@ -1784,6 +1784,30 @@ VMDistributedBackendType defines the storage backend type for all zones.
 
 Appears in: [VMDistributedSpec (v1alpha1)](#v1alpha1-vmdistributedspec)
 
+#### VMDistributedLaggingZones {#v1alpha1-vmdistributedlaggingzones}
+<a id="vmdistributedlaggingzones"></a>
+
+VMDistributedLaggingZones defines detection of lagging zones.
+A zone is lagging if the size of data pending in persistent queues for it, summed over all VMAgent pods, is above thresholdBytes.
+
+Appears in: [VMDistributedZoneCommon (v1alpha1)](#v1alpha1-vmdistributedzonecommon)
+
+| Field | Description |
+| --- | --- |
+| checkInterval<a href="#v1alpha1-vmdistributedlaggingzones-checkinterval" id="v1alpha1-vmdistributedlaggingzones-checkinterval">#</a><a id="vmdistributedlaggingzones-checkinterval"></a><br/>_[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | _(Optional)_<br/>CheckInterval defines how often persistent queues are checked. Default is 30s.<br />Queues are checked at the start of each reconcile, so checks are delayed while zones are updated. |
+| enabled<a href="#v1alpha1-vmdistributedlaggingzones-enabled" id="v1alpha1-vmdistributedlaggingzones-enabled">#</a><a id="vmdistributedlaggingzones-enabled"></a><br/>_boolean_ | _(Optional)_<br/>Enabled enables detection of lagging zones. Requires vmauth to be enabled. |
+| mode<a href="#v1alpha1-vmdistributedlaggingzones-mode" id="v1alpha1-vmdistributedlaggingzones-mode">#</a><a id="vmdistributedlaggingzones-mode"></a><br/>_[VMDistributedLaggingZonesMode (v1alpha1)](#v1alpha1-vmdistributedlaggingzonesmode)_ | _(Optional)_<br/>Mode defines how read requests are routed to lagging zones:<br />deprioritize (default) moves them to the end of the VMAuth read backends list, so they serve reads only if other zones are unavailable;<br />exclude removes them from the VMAuth read backends list, even if all zones are lagging. |
+| thresholdBytes<a href="#v1alpha1-vmdistributedlaggingzones-thresholdbytes" id="v1alpha1-vmdistributedlaggingzones-thresholdbytes">#</a><a id="vmdistributedlaggingzones-thresholdbytes"></a><br/>_[BytesString (v1beta1)](#v1beta1-bytesstring)_ | _(Optional)_<br/>ThresholdBytes defines the size of pending data, above which a zone is lagging.<br />A zone update also waits until pending data is at or below this value before the zone serves reads again.<br />Default is 0. |
+
+#### VMDistributedLaggingZonesMode {#v1alpha1-vmdistributedlaggingzonesmode}
+<a id="vmdistributedlaggingzonesmode"></a>
+
+_Underlying type:_ _string_
+
+VMDistributedLaggingZonesMode defines how VMAuth routes read requests to lagging zones.
+
+Appears in: [VMDistributedLaggingZones (v1alpha1)](#v1alpha1-vmdistributedlaggingzones)
+
 #### VMDistributedSpec {#v1alpha1-vmdistributedspec}
 <a id="vmdistributedspec"></a>
 
@@ -1926,6 +1950,7 @@ Appears in: [VMDistributedSpec (v1alpha1)](#v1alpha1-vmdistributedspec)
 
 | Field | Description |
 | --- | --- |
+| laggingZones<a href="#v1alpha1-vmdistributedzonecommon-laggingzones" id="v1alpha1-vmdistributedzonecommon-laggingzones">#</a><a id="vmdistributedzonecommon-laggingzones"></a><br/>_[VMDistributedLaggingZones (v1alpha1)](#v1alpha1-vmdistributedlaggingzones)_ | _(Optional)_<br/>LaggingZones configures detection of zones, which have too much data pending in VMAgent persistent queues,<br />and changes routing of read requests to them at VMAuth. |
 | readyTimeout<a href="#v1alpha1-vmdistributedzonecommon-readytimeout" id="v1alpha1-vmdistributedzonecommon-readytimeout">#</a><a id="vmdistributedzonecommon-readytimeout"></a><br/>_[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | _(Optional)_<br/>ReadyTimeout is the readiness timeout for each zone update. |
 | remoteWrite<a href="#v1alpha1-vmdistributedzonecommon-remotewrite" id="v1alpha1-vmdistributedzonecommon-remotewrite">#</a><a id="vmdistributedzonecommon-remotewrite"></a><br/>_[VMDistributedZoneRemoteWriteSpec (v1alpha1)](#v1alpha1-vmdistributedzoneremotewritespec)_ | _(Optional)_<br/>RemoteWrite defines VMAgent remote write settings for given zone |
 | updatePause<a href="#v1alpha1-vmdistributedzonecommon-updatepause" id="v1alpha1-vmdistributedzonecommon-updatepause">#</a><a id="vmdistributedzonecommon-updatepause"></a><br/>_[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | _(Optional)_<br/>UpdatePause is the time the operator should wait between zone updates to ensure a smooth transition. |
@@ -2139,7 +2164,7 @@ _Underlying type:_ _string_
 BytesString represents bytes value defined directly as integer
 or as a string with suffix - kb,mb,gb,tb,KiB,MiB,GiB,TiB
 
-Appears in: [VLAgentRemoteWriteSettings (v1)](#v1-vlagentremotewritesettings), [VLAgentRemoteWriteSpec (v1)](#v1-vlagentremotewritespec), [VLDistributedZoneRemoteWriteSpec (v1alpha1)](#v1alpha1-vldistributedzoneremotewritespec), [VLSingleSpec (v1)](#v1-vlsinglespec), [VLStorage (v1)](#v1-vlstorage), [VMAgentRemoteWriteSettings (v1beta1)](#v1beta1-vmagentremotewritesettings), [VMAgentRemoteWriteSpec (v1beta1)](#v1beta1-vmagentremotewritespec), [VMAnomalyServerSpec (v1)](#v1-vmanomalyserverspec), [VMDistributedZoneRemoteWriteSpec (v1alpha1)](#v1alpha1-vmdistributedzoneremotewritespec), [VTAgentRemoteWriteSettings (v1)](#v1-vtagentremotewritesettings), [VTAgentRemoteWriteSpec (v1)](#v1-vtagentremotewritespec), [VTSingleSpec (v1)](#v1-vtsinglespec), [VTStorage (v1)](#v1-vtstorage)
+Appears in: [VLAgentRemoteWriteSettings (v1)](#v1-vlagentremotewritesettings), [VLAgentRemoteWriteSpec (v1)](#v1-vlagentremotewritespec), [VLDistributedZoneRemoteWriteSpec (v1alpha1)](#v1alpha1-vldistributedzoneremotewritespec), [VLSingleSpec (v1)](#v1-vlsinglespec), [VLStorage (v1)](#v1-vlstorage), [VMAgentRemoteWriteSettings (v1beta1)](#v1beta1-vmagentremotewritesettings), [VMAgentRemoteWriteSpec (v1beta1)](#v1beta1-vmagentremotewritespec), [VMAnomalyServerSpec (v1)](#v1-vmanomalyserverspec), [VMDistributedLaggingZones (v1alpha1)](#v1alpha1-vmdistributedlaggingzones), [VMDistributedZoneRemoteWriteSpec (v1alpha1)](#v1alpha1-vmdistributedzoneremotewritespec), [VTAgentRemoteWriteSettings (v1)](#v1-vtagentremotewritesettings), [VTAgentRemoteWriteSpec (v1)](#v1-vtagentremotewritespec), [VTSingleSpec (v1)](#v1-vtsinglespec), [VTStorage (v1)](#v1-vtstorage)
 
 #### CRDRef {#v1beta1-crdref}
 <a id="crdref"></a>

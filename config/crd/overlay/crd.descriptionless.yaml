@@ -28328,6 +28328,20 @@ spec:
                 type: object
               zoneCommon:
                 properties:
+                  laggingZones:
+                    properties:
+                      checkInterval:
+                        type: string
+                      enabled:
+                        type: boolean
+                      mode:
+                        enum:
+                        - deprioritize
+                        - exclude
+                        type: string
+                      thresholdBytes:
+                        x-kubernetes-preserve-unknown-fields: true
+                    type: object
                   readyTimeout:
                     type: string
                   remoteWrite:
@@ -30804,6 +30818,10 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              laggingZones:
+                items:
+                  type: string
+                type: array
               lastAppliedSpec:
                 x-kubernetes-preserve-unknown-fields: true
               observedGeneration:

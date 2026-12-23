@@ -34,7 +34,7 @@ The `VMDistributed` resource allows you to configure various aspects of your Vic
 
 ### `VMDistributedZoneCommon`
 
-Every field except `readyTimeout` and `updatePause` is a default for each zone and can use the `%ZONE%` placeholder. Values set in a zone are merged on top of it.
+Every field except `readyTimeout`, `updatePause` and `laggingZones` is a default for each zone and can use the `%ZONE%` placeholder. Values set in a zone are merged on top of it.
 
 *   `vmcluster`: Default `VMDistributedZoneCluster` for each zone. Must not be set when `spec.backendType: VMSingle`.
 *   `vmsingle`: Default `VMDistributedZoneSingle` for each zone. Must not be set when `spec.backendType: VMCluster`.
@@ -42,6 +42,7 @@ Every field except `readyTimeout` and `updatePause` is a default for each zone a
 *   `remoteWrite`: Default remote write settings that every zone's `vmagent` uses to write to the zone's backend, for example `basicAuth`, `tlsConfig`, `sendTimeout` and `headers`. See [`VMDistributedZoneRemoteWriteSpec`](https://docs.victoriametrics.com/operator/api/#v1alpha1-vmdistributedzoneremotewritespec) for all fields. The URL is set by the operator.
 *   `readyTimeout`: The readiness timeout for each zone update. Default is `5m`.
 *   `updatePause`: Time the operator should wait between zone updates to ensure a smooth transition. Default is `1m`.
+*   `laggingZones`: Changes how `vmauth` routes reads to zones that have too much data pending in `vmagent` persistent queues. See [Lagging zones](#lagging-zones).
 
 ### `VMDistributedZone`
 
@@ -183,6 +184,49 @@ spec:
     - name: zone-a
     - name: zone-b
 ```
+
+### Lagging zones
+
+When a zone is unavailable for writes, for example during an outage, every `vmagent` keeps the zone's data in its persistent queue.
+When the zone is back, it serves reads before the queues are drained, so queries to it return incomplete data.
+Set `zoneCommon.laggingZones` to route reads to other zones while the zone catches up:
+
+```yaml
+apiVersion: operator.victoriametrics.com/v1alpha1
+kind: VMDistributed
+metadata:
+  name: my-distributed-cluster
+spec:
+  zoneCommon:
+    laggingZones:
+      enabled: true
+      mode: deprioritize
+      checkInterval: 30s
+      thresholdBytes: 0
+  # ...
+```
+
+*   `enabled`: Enables detection of lagging zones. Requires `vmauth.enabled`, since lagging zones are routed by `vmauth`. Default is `false`.
+*   `mode`: Defines how `vmauth` routes reads to lagging zones:
+    *   `deprioritize` (default): lagging zones move to the end of the `read` backend list. Since reads use the `first_available` load balancing policy, lagging zones serve reads only if other zones are unavailable.
+    *   `exclude`: lagging zones are removed from the `read` backend until they catch up, even if no other zone can serve reads, for example if all zones are lagging, or the only zone that isn't lagging is being updated. Then reads fail until a zone catches up or the update finishes. Use it if failed reads are better than incomplete results.
+*   `checkInterval`: How often the operator checks persistent queues. Default is `30s`.
+*   `thresholdBytes`: A zone is lagging if the size of data pending for it, summed over all `vmagent` pods of all zones, is above this value. Supports `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB` and `TiB` suffixes. Default is `0`.
+
+The operator checks the queues once at the start of each reconcile, which runs every `checkInterval`, and updates `vmauth` before updating any zone.
+A zone stops lagging once its pending data is at or below `thresholdBytes`.
+If metrics of some `vmagent` pods cannot be fetched, a zone is lagging if the data pending at the other pods is above the threshold. Otherwise, it keeps its previous state.
+Lagging zones are listed in `status.laggingZones`.
+Writes to lagging zones are not affected.
+
+`thresholdBytes` also applies to zone updates. After a zone's `VMCluster` or `VMSingle` is updated, the operator waits until the data pending for it is at or below `thresholdBytes` before the zone serves reads again and the next zone is updated.
+Without lagging zones, the operator waits until no data is pending, so with the default `thresholdBytes: 0` zone updates work the same way with or without lagging zones.
+A higher value makes zone updates faster, since a zone serves reads again before all pending data is written to it, and reduces how often zones switch between lagging and caught up on short delays, especially in `exclude` mode.
+A zone in `read-only` or `maintenance` mode with a `VMCluster` backend has `vminsert` scaled to 0, so data pending for it keeps growing and the zone stays lagging until writes are enabled again.
+
+Notes:
+*   Reconciles that update zones can take a long time, so checks are delayed until zone updates are done.
+*   Each check fetches metrics from all `vmagent` pods, so do not set `checkInterval` too low, for example `5s` or `10s`.
 
 ### VMDistributed and distributed chart
 

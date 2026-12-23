@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -43,6 +45,11 @@ type zones struct {
 	backendChanges []bool
 	agentChanges   []bool
 	trafficModes   []vmv1alpha1.VMDistributedTrafficMode
+	names          []string
+	// lagging marks zones with too much data pending in VMAgent persistent queues.
+	lagging []bool
+	// laggingThreshold is the size of pending data, above which a zone is lagging, if lagging zones are enabled.
+	laggingThreshold int64
 }
 
 func (zs *zones) Len() int { return len(zs.vmagents) }
@@ -81,6 +88,8 @@ func (zs *zones) Swap(i, j int) {
 	zs.backends[i], zs.backends[j] = zs.backends[j], zs.backends[i]
 	zs.backendChanges[i], zs.backendChanges[j] = zs.backendChanges[j], zs.backendChanges[i]
 	zs.agentChanges[i], zs.agentChanges[j] = zs.agentChanges[j], zs.agentChanges[i]
+	zs.names[i], zs.names[j] = zs.names[j], zs.names[i]
+	zs.lagging[i], zs.lagging[j] = zs.lagging[j], zs.lagging[i]
 	zs.trafficModes[i], zs.trafficModes[j] = zs.trafficModes[j], zs.trafficModes[i]
 }
 
@@ -118,11 +127,14 @@ func getZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistr
 		backendChanges: make([]bool, len(cr.Spec.Zones)),
 		agentChanges:   make([]bool, len(cr.Spec.Zones)),
 		trafficModes:   make([]vmv1alpha1.VMDistributedTrafficMode, len(cr.Spec.Zones)),
+		names:          make([]string, len(cr.Spec.Zones)),
+		lagging:        make([]bool, len(cr.Spec.Zones)),
 	}
 	isVMSingle := cr.Spec.BackendType == vmv1alpha1.VMDistributedBackendTypeVMSingle
 	for i := range cr.Spec.Zones {
 		z := &cr.Spec.Zones[i]
 		zs.trafficModes[i] = z.TrafficMode
+		zs.names[i] = z.Name
 		var (
 			backend   vmBackend
 			hasChange bool
@@ -292,6 +304,12 @@ func buildVMSingleBackend(ctx context.Context, rclient client.Client, cr *vmv1al
 	}, hasChange, nil
 }
 
+// upgrade applies the desired spec of zone i and keeps VMAuth LB routing only to its components that are ready:
+//  1. exclude the backend from reads if it has spec changes, and the VMAgent from writes if it has spec changes;
+//  2. reconcile the backend and wait until it's operational;
+//  3. reconcile the VMAgent and wait until it's operational;
+//  4. if needed, wait until data pending for the backend in persistent queues of all VMAgents is written to it;
+//  5. restore the zone in VMAuth LB.
 func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistributed, i int) error {
 	ctx, cancel := context.WithTimeout(ctx, cr.Spec.ZoneCommon.ReadyTimeout.Duration)
 	defer cancel()
@@ -301,6 +319,8 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 	backend := zs.backends[i]
 	item := fmt.Sprintf("%d/%d", i+1, len(cr.Spec.Zones))
 
+	// 1. Remove components that will be restarted by spec changes from VMAuth LB:
+	// the backend from the read list and the VMAgent from the write list
 	exclusion := zoneExclusion{
 		idx:   i,
 		read:  zs.backendChanges[i] && !backend.obj.GetCreationTimestamp().Time.IsZero(),
@@ -313,7 +333,9 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 		}
 	}
 
-	// reconcile storage backend — only type switch in upgrade
+	// 2. Reconcile the backend.
+	// newAcceptsWrites is false if the backend can't receive data,
+	// so data pending for it can't be drained, e.g. VMCluster with vminsert scaled to 0 in read-only or maintenance mode.
 	var newAcceptsWrites bool
 	switch obj := backend.obj.(type) {
 	case *vmv1beta1.VMCluster:
@@ -324,7 +346,6 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 			return fmt.Errorf("zone=%s: failed to reconcile VMCluster=%s: %w", item, nsnCluster.String(), err)
 		}
 	case *vmv1beta1.VMSingle:
-		// unlike VMCluster, VMSingle always accepts writes
 		newAcceptsWrites = true
 		nsnSingle := types.NamespacedName{Name: obj.Name, Namespace: obj.Namespace}
 		logger.WithContext(ctx).Info("reconciling VMSingle", "item", item, "name", nsnSingle)
@@ -333,18 +354,17 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 		}
 	}
 
-	// reconcile VMAgent
+	// 3. Reconcile the VMAgent.
 	nsnAgent := types.NamespacedName{Name: vmAgent.Name, Namespace: vmAgent.Namespace}
 	if err := reconcile.VMAgent(ctx, rclient, vmAgent, nil, &owner); err != nil {
 		return fmt.Errorf("zone=%s: failed to reconcile VMAgent=%s: %w", item, nsnAgent.String(), err)
 	}
 
-	// VMAgent update doesn't delay data for the backend, so there is nothing to wait for if only VMAgent has changes.
-	// Otherwise, wait for the queue only if there is something to restore in VMAuth LB.
-	// This code runs on every periodic reconcile, so an unconditional wait would block it for up to readyTimeout
-	// while any zone has pending data, e.g. after an outage, even if there is nothing to update.
-	// Checking zone changes alone isn't enough: if the previous rollout failed after applying the spec,
-	// there are no changes left, but the zone is still excluded from VMAuth LB.
+	// 4. Decide whether to wait for persistent queues before the backend serves reads again:
+	//   - no wait if the backend can't receive data, since the queue can't drain;
+	//   - no wait if only the VMAgent has changes, since its restart doesn't delay data for the backend;
+	//   - otherwise, wait if any zone has changes, or VMAuth LB misses a backend or VMAgent, e.g. left out by a failed rollout.
+	// Periodic reconciles without changes don't wait
 	agentChangesOnly := zs.agentChanges[i] && !zs.backendChanges[i]
 	var needsDrain bool
 	if newAcceptsWrites && !agentChangesOnly {
@@ -355,19 +375,33 @@ func (zs *zones) upgrade(ctx context.Context, rclient client.Client, cr *vmv1alp
 	}
 	if needsDrain {
 		if exclusion.read && exclusion.write {
-			// VMAgent is ready, restore it in the write list without waiting for the backend queue to drain
+			// Both components were excluded.
+			// Now the VMAgent is already operational, add it back to the write list,
+			// so the VMAgent receives writes during the wait below, and stays in the write list if the wait times out.
 			if err := zs.updateLB(ctx, rclient, cr, zoneExclusion{idx: i, read: true}); err != nil {
 				return fmt.Errorf("zone=%s: failed to update VMAuth LB with restored VMAgent=%s: %w", item, vmAgent.Name, err)
 			}
 		}
-		// wait for empty persistent queue before restoring backend in LB
-		zs.waitForEmptyPQ(ctx, rclient, defaultMetricsCheckInterval, i)
-		if ctx.Err() != nil {
-			return fmt.Errorf("zone=%s: failed to wait till VMAgent queue for backend=%s is drained", item, backend.obj.GetName())
+		// The backend serves reads again once data pending for it is at or below thresholdBytes with lagging zones, or 0 otherwise.
+		var threshold int64
+		if cr.Spec.ZoneCommon.LaggingZones.IsEnabled() {
+			threshold = zs.laggingThreshold
 		}
+		zs.waitForPendingAtOrBelow(ctx, rclient, defaultMetricsCheckInterval, i, threshold)
+		if ctx.Err() != nil {
+			return fmt.Errorf("zone=%s: failed to wait till data pending in VMAgent persistent queues for backend=%s is at or below %d bytes", item, backend.obj.GetName(), threshold)
+		}
+		// mark the backend as caught up, so the VMAuth update below restores it
+		// at its normal position in reads without waiting for the next lagging zones check
+		zs.markCaughtUp(ctx, cr, i)
 	}
 
-	// restore zone in VMAuth LB
+	// 5. Restore the zone in VMAuth LB:
+	//   - components excluded in step 1 are added back: the backend to the read list, the VMAgent to the write list;
+	//   - traffic modes still apply: read-only zones stay out of the write list, write-only zones out of the read list,
+	//     and maintenance zones out of both;
+	//   - lagging zones still apply: in exclude mode a lagging backend stays out of the read list,
+	//     in deprioritize mode it's moved to the end of it;
 	if err := zs.updateLB(ctx, rclient, cr); err != nil {
 		return fmt.Errorf("zone=%s: failed to update VMAuth LB: %w", item, err)
 	}
@@ -413,96 +447,95 @@ func (zs *zones) updateLB(ctx context.Context, rclient client.Client, cr *vmv1al
 	return reconcile.VMAuth(ctx, rclient, vmAuth, nil, &owner)
 }
 
+func (zs *zones) updateLBWithTimeout(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistributed) error {
+	ctx, cancel := context.WithTimeout(ctx, cr.Spec.ZoneCommon.ReadyTimeout.Duration)
+	defer cancel()
+	return zs.updateLB(ctx, rclient, cr)
+}
+
 var vmAgentQueueMetricQueries = []podutil.MetricQuery{
 	{Name: podutil.PersistentQueueMetricName, Dimension: podutil.PersistentQueueMetricLabel},
 }
 
-func (zs *zones) waitForEmptyPQ(ctx context.Context, rclient client.Client, interval time.Duration, clusterIdx int) {
+// waitForPendingAtOrBelow waits until data pending for the zone backend in persistent queues is at or below threshold.
+// Metrics of all VMAgent pods are fetched on each poll.
+// It keeps waiting while metrics of some VMAgent pods can't be fetched, since they may hold data for the backend.
+func (zs *zones) waitForPendingAtOrBelow(ctx context.Context, rclient client.Client, interval time.Duration, i int, threshold int64) {
 	if reconcile.IsDryRun() {
 		return
 	}
-	backendURL := zs.backends[clusterIdx].obj.GetRemoteWriteURL()
-
-	backendName := zs.backends[clusterIdx].obj.GetName()
-	nsnCluster := types.NamespacedName{Name: backendName, Namespace: zs.vmagents[clusterIdx].Namespace}
-	logger.WithContext(ctx).Info("ensuring persistent queues are drained", "name", nsnCluster.String())
-
-	pollMetrics := func(pctx context.Context, nsn types.NamespacedName, addr string, customQueuePaths []string) error {
-		return wait.PollUntilContextCancel(pctx, interval, true, func(ctx context.Context) (done bool, err error) {
-			// Query each discovered ip. If any returns non-zero metric, continue polling.
-			var metrics map[string]map[string]float64
-			if metrics, err = podutil.FetchMetricsValues(ctx, zs.httpClient, addr, vmAgentQueueMetricQueries); err != nil {
-				logger.WithContext(ctx).Error(err, "attempt to get metrics failed", "url", addr, "name", nsn.String())
-				// Treat fetch errors as transient -> not ready, continue polling.
-				return false, nil
-			}
-			var found bool
-			for queuePath, v := range metrics[podutil.PersistentQueueMetricName] {
-				if !podutil.IsPersistentQueueForURL(queuePath, backendURL, customQueuePaths...) {
-					continue
-				}
-				found = true
-				if v > 0 {
-					logger.WithContext(ctx).V(1).Info("persistent queue on VMAgent instance is not ready", "url", addr, "name", nsn.String(), "size", v)
-					return false, nil
-				}
-			}
-			if !found {
-				// it could be expected if the agent doesn't write to the new zone yet
-				logger.WithContext(ctx).Info("VMAgent instance has no persistent queue for the given backend, skip waiting for it", "url", addr, "name", nsn.String(), "backendURL", backendURL)
-				return true, nil
-			}
-			logger.WithContext(ctx).V(1).Info("all persistent queues on VMAgent for given cluster were drained", "url", addr, "name", nsn.String())
-			return true, nil
-		})
+	nsn := types.NamespacedName{Name: zs.backends[i].obj.GetName(), Namespace: zs.vmagents[i].Namespace}
+	logger.WithContext(ctx).Info("waiting for persistent queues to drain", "name", nsn.String(), "thresholdBytes", threshold)
+	err := wait.PollUntilContextCancel(ctx, interval, true, func(ctx context.Context) (bool, error) {
+		sizes, complete := zs.fetchQueueSizes(ctx, rclient)
+		if !complete || sizes[i] > float64(threshold) {
+			logger.WithContext(ctx).V(1).Info("persistent queues are not drained yet", "name", nsn.String(), "size", sizes[i], "thresholdBytes", threshold, "complete", complete)
+			return false, nil
+		}
+		return true, nil
+	})
+	if err == nil {
+		logger.WithContext(ctx).Info("persistent queues were drained", "name", nsn.String(), "thresholdBytes", threshold)
 	}
+}
 
-	var wg sync.WaitGroup
-	for i := range zs.vmagents {
-		vmAgent := zs.vmagents[i]
+// fetchQueueSizes returns the size of data pending in persistent queues for each zone, summed over all VMAgent pods.
+// complete is false if metrics of some VMAgents are not available, then sizes are lower bounds.
+func (zs *zones) fetchQueueSizes(ctx context.Context, rclient client.Client) (sizes []float64, complete bool) {
+	sizes = make([]float64, len(zs.backends))
+	urls := make([]string, len(zs.backends))
+	for i := range zs.backends {
+		urls[i] = zs.backends[i].obj.GetRemoteWriteURL()
+	}
+	complete = true
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	for j, vmAgent := range zs.vmagents {
 		if vmAgent.CreationTimestamp.IsZero() {
 			continue
 		}
-		nsn := types.NamespacedName{
-			Name:      vmAgent.Name,
-			Namespace: vmAgent.Namespace,
+		// pods may still run the previous spec, so -remoteWrite.queuePath is checked in both specs
+		customQueuePaths := make([][]string, len(urls))
+		for i, u := range urls {
+			customQueuePaths[i] = []string{remoteWriteQueuePath(&vmAgent.Spec, u)}
+			if j < len(zs.prevAgentSpecs) && zs.prevAgentSpecs[j] != nil {
+				customQueuePaths[i] = append(customQueuePaths[i], remoteWriteQueuePath(zs.prevAgentSpecs[j], u))
+			}
 		}
-		// pods run the previous spec until VMAgent is updated, so -remoteWrite.queuePath is checked in both specs
-		customQueuePaths := []string{remoteWriteQueuePath(&vmAgent.Spec, backendURL)}
-		if i < len(zs.prevAgentSpecs) && zs.prevAgentSpecs[i] != nil {
-			customQueuePaths = append(customQueuePaths, remoteWriteQueuePath(zs.prevAgentSpecs[i], backendURL))
+		nsn := types.NamespacedName{Name: vmAgent.Name, Namespace: vmAgent.Namespace}
+		addrs := podutil.GetMetricsAddrs(ctx, rclient, vmAgent)
+		if len(addrs) == 0 {
+			logger.WithContext(ctx).Info("cannot check persistent queues of VMAgent without ready pods", "name", nsn.String())
+			mu.Lock()
+			complete = false
+			mu.Unlock()
+			continue
 		}
-		m := podutil.NewManager(ctx)
-		wg.Go(func() {
-			wait.UntilWithContext(m.Ctx(), func(ctx context.Context) {
-				addrs := podutil.GetMetricsAddrs(ctx, rclient, vmAgent)
-				for addr := range addrs {
-					if m.Has(addr) {
-						continue
-					}
-					logger.WithContext(ctx).V(1).Info("start polling metrics from VMAgent instance", "url", addr, "name", nsn.String())
-					pctx := m.Add(addr)
-					wg.Go(func() {
-						if err := pollMetrics(pctx, nsn, addr, customQueuePaths); err != nil {
-							return
+		for addr := range addrs {
+			wg.Go(func() {
+				metrics, err := podutil.FetchMetricsValues(ctx, zs.httpClient, addr, vmAgentQueueMetricQueries)
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					logger.WithContext(ctx).Error(err, "cannot check persistent queues of VMAgent", "url", addr, "name", nsn.String())
+					complete = false
+					return
+				}
+				for queuePath, v := range metrics[podutil.PersistentQueueMetricName] {
+					for i, u := range urls {
+						if podutil.IsPersistentQueueForURL(queuePath, u, customQueuePaths[i]...) {
+							sizes[i] += v
+							break
 						}
-						m.Stop(addr)
-					})
-				}
-				for _, addr := range m.IDs() {
-					if _, ok := addrs[addr]; !ok {
-						logger.WithContext(ctx).V(1).Info("stop polling metrics from VMAgent instance", "url", addr, "name", nsn.String())
-						m.Delete(addr)
 					}
 				}
-			}, defaultEndpointsUpdateInterval)
-		})
+			})
+		}
 	}
 	wg.Wait()
-
-	if ctx.Err() == nil {
-		logger.WithContext(ctx).Info("all persistent queues were drained", "name", nsnCluster.String())
-	}
+	return sizes, complete
 }
 
 func remoteWriteQueuePath(spec *vmv1beta1.VMAgentSpec, remoteWriteURL string) string {
@@ -512,4 +545,79 @@ func remoteWriteQueuePath(spec *vmv1beta1.VMAgentSpec, remoteWriteURL string) st
 		}
 	}
 	return ""
+}
+
+// checkLaggingZones sets zs.lagging and cr.Status.LaggingZones by sizes of VMAgent persistent queues.
+// It returns true if the set of lagging zones has changed since the previous check.
+//
+// The check is best effort: a zone is lagging if the size of data pending for it is above the threshold.
+// If metrics of some pods cannot be fetched, the zone keeps its previous state.
+func (zs *zones) checkLaggingZones(ctx context.Context, rclient client.Client, cr *vmv1alpha1.VMDistributed) (bool, error) {
+	prev := sets.New(cr.Status.LaggingZones...)
+	lz := cr.Spec.ZoneCommon.LaggingZones
+	if !lz.IsEnabled() {
+		clear(zs.lagging)
+		cr.Status.LaggingZones = nil
+		return prev.Len() > 0, nil
+	}
+	threshold, err := lz.ThresholdBytes.Bytes()
+	if err != nil {
+		return false, fmt.Errorf("cannot parse zoneCommon.laggingZones.thresholdBytes: %w", err)
+	}
+	zs.laggingThreshold = threshold
+	for i, name := range zs.names {
+		zs.lagging[i] = prev.Has(name)
+	}
+	if !reconcile.IsDryRun() {
+		sizes, complete := zs.fetchQueueSizes(ctx, rclient)
+		for i := range zs.names {
+			switch {
+			case sizes[i] > float64(threshold):
+				zs.lagging[i] = true
+			case complete:
+				zs.lagging[i] = false
+			}
+		}
+	}
+
+	// keep zones in the spec order
+	lagging := sets.New[string]()
+	for i, name := range zs.names {
+		if zs.lagging[i] {
+			lagging.Insert(name)
+		}
+	}
+	var laggingZones []string
+	for i := range cr.Spec.Zones {
+		if name := cr.Spec.Zones[i].Name; lagging.Has(name) {
+			laggingZones = append(laggingZones, name)
+		}
+	}
+	cr.Status.LaggingZones = laggingZones
+
+	if lagging.Equal(prev) {
+		return false, nil
+	}
+	nsn := types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace}
+	logger.WithContext(ctx).Info("lagging zones have changed", "name", nsn.String(), "mode", lz.Mode,
+		"laggingZones", laggingZones, "newLagging", sets.List(lagging.Difference(prev)), "recovered", sets.List(prev.Difference(lagging)))
+	return true, nil
+}
+
+// markCaughtUp clears the lagging state of the zone
+func (zs *zones) markCaughtUp(ctx context.Context, cr *vmv1alpha1.VMDistributed, i int) {
+	if reconcile.IsDryRun() || i >= len(zs.lagging) || !zs.lagging[i] {
+		return
+	}
+	zs.lagging[i] = false
+	name := zs.names[i]
+	laggingZones := slices.DeleteFunc(slices.Clone(cr.Status.LaggingZones), func(z string) bool {
+		return z == name
+	})
+	if len(laggingZones) == 0 {
+		laggingZones = nil
+	}
+	cr.Status.LaggingZones = laggingZones
+	nsn := types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace}
+	logger.WithContext(ctx).Info("zone has caught up", "name", nsn.String(), "zone", name)
 }

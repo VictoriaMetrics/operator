@@ -2,10 +2,12 @@ package v1alpha1
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 
 	vmv1beta1 "github.com/VictoriaMetrics/operator/api/operator/v1beta1"
 )
@@ -175,6 +177,65 @@ func TestValidateVMDistributed(t *testing.T) {
 				},
 			},
 		},
+		isErr: true,
+	})
+
+	withLaggingZones := func(lz *VMDistributedLaggingZones) VMDistributed {
+		return VMDistributed{
+			ObjectMeta: metav1.ObjectMeta{Name: "test"},
+			Spec: VMDistributedSpec{
+				ZoneCommon: VMDistributedZoneCommon{
+					LaggingZones: lz,
+					VMCluster: VMDistributedZoneCluster{Spec: vmv1beta1.VMClusterSpec{
+						VMInsert: &vmv1beta1.VMInsert{},
+						VMSelect: &vmv1beta1.VMSelect{},
+					}},
+				},
+				Zones: []VMDistributedZone{{Name: "zone-1"}},
+			},
+		}
+	}
+
+	// valid lagging zones config
+	f(opts{
+		cr: withLaggingZones(&VMDistributedLaggingZones{
+			Enabled:        true,
+			Mode:           VMDistributedLaggingZonesModeExclude,
+			CheckInterval:  &metav1.Duration{Duration: 10 * time.Second},
+			ThresholdBytes: ptr.To(vmv1beta1.BytesString("100MiB")),
+		}),
+	})
+
+	// lagging zones with non-positive checkInterval
+	f(opts{
+		cr: withLaggingZones(&VMDistributedLaggingZones{
+			Enabled:       true,
+			CheckInterval: &metav1.Duration{},
+		}),
+		isErr: true,
+	})
+
+	// lagging zones with disabled vmauth
+	cr := withLaggingZones(&VMDistributedLaggingZones{Enabled: true})
+	cr.Spec.VMAuth.Enabled = ptr.To(false)
+	f(opts{
+		cr:    cr,
+		isErr: true,
+	})
+
+	// disabled lagging zones with disabled vmauth
+	cr = withLaggingZones(&VMDistributedLaggingZones{Mode: VMDistributedLaggingZonesModeExclude})
+	cr.Spec.VMAuth.Enabled = ptr.To(false)
+	f(opts{
+		cr: cr,
+	})
+
+	// lagging zones with invalid thresholdBytes
+	f(opts{
+		cr: withLaggingZones(&VMDistributedLaggingZones{
+			Enabled:        true,
+			ThresholdBytes: ptr.To(vmv1beta1.BytesString("100Mi")),
+		}),
 		isErr: true,
 	})
 }

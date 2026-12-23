@@ -117,7 +117,7 @@ Usage of bin/config-reloader:
     	Flag value can be read from the given file when using -pprofAuthKey=file:///abs/path/to/file or -pprofAuthKey=file://./relative/path/to/file.
     	Flag value can be read from the given http/https url when using -pprofAuthKey=http://host/path or -pprofAuthKey=https://host/path
   -reload-retry-max-backoff duration
-    	maximum backoff interval between reload retries. (default 30s)
+    	maximum backoff interval between reload retries (default 30s)
   -reload-timeout duration
     	timeout for reload requests (default 30s)
   -reload-url string

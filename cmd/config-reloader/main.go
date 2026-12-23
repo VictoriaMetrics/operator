@@ -60,7 +60,7 @@ var (
 	reloadTimeout = flag.Duration(
 		"reload-timeout", 30*time.Second, "timeout for reload requests")
 	reloadRetryMaxBackoff = flag.Duration(
-		"reload-retry-max-backoff", 30*time.Second, "maximum backoff interval between reload retries.")
+		"reload-retry-max-backoff", 30*time.Second, "maximum backoff interval between reload retries")
 
 	tlsCaFile = flag.String("reload.tlsCAFile", "",
 		"Optional path to client-side TLS CA file to use when connecting to -reload-url")
@@ -96,6 +96,12 @@ func main() {
 	_, err := url.Parse(*reloadURL)
 	if err != nil {
 		logger.Fatalf("incorrect value for reload-url=%q: %s", *reloadURL, err)
+	}
+	if *reloadTimeout <= 0 {
+		logger.Fatalf("reload-timeout must be greater than 0, got %s", *reloadTimeout)
+	}
+	if *reloadRetryMaxBackoff <= 0 {
+		logger.Fatalf("reload-retry-max-backoff must be greater than 0, got %s", *reloadRetryMaxBackoff)
 	}
 	activeDirs := *watchedDir
 	if len(activeDirs) == 0 {
@@ -243,25 +249,26 @@ func (r *reloader) reload(ctx context.Context) error {
 	configReloadsTotal.Inc()
 	authKey := reloadURLAuthKey.Get()
 
-	var resp *http.Response
+	var req *http.Request
+	var err error
 	if len(authKey) > 0 {
 		formData := url.Values{
 			"authKey": []string{authKey},
 		}
-		var err error
-		resp, err = r.c.PostForm(*reloadURL, formData)
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, *reloadURL, strings.NewReader(formData.Encode()))
 		if err != nil {
-			return fmt.Errorf("cannot execute postForm request for reload api: %w", err)
+			return fmt.Errorf("cannot build postForm request for reload api: %w", err)
 		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	} else {
-		req, err := http.NewRequestWithContext(ctx, *webhookMethod, *reloadURL, nil)
+		req, err = http.NewRequestWithContext(ctx, *webhookMethod, *reloadURL, nil)
 		if err != nil {
 			return fmt.Errorf("cannot build request for reload api: %w", err)
 		}
-		resp, err = r.c.Do(req)
-		if err != nil {
-			return fmt.Errorf("cannot execute request for reload api: %w", err)
-		}
+	}
+	resp, err := r.c.Do(req)
+	if err != nil {
+		return fmt.Errorf("cannot execute request for reload api: %w", err)
 	}
 	defer resp.Body.Close()
 	text, _ := io.ReadAll(resp.Body)

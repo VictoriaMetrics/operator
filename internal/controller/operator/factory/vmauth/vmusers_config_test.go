@@ -3994,9 +3994,9 @@ func TestBuildConfig_GeneratedPasswords(t *testing.T) {
 		doNotGenerate: true,
 	})
 	f(opts{
-		name:         "Existing Secret, password key is set but empty",
-		secretData:   map[string][]byte{"username": []byte("user"), "password": []byte("")},
-		wantPassword: ptr.To(""),
+		name:          "Existing Secret, generates a password for an empty password key",
+		secretData:    map[string][]byte{"username": []byte("user"), "password": []byte("")},
+		wantGenerated: true,
 	})
 	f(opts{
 		name:          "Existing Secret, password key is set but empty, do not generate",
@@ -4032,10 +4032,36 @@ func TestBuildConfig_GeneratedPasswords(t *testing.T) {
 		doNotGenerate: true,
 		wantPassword:  ptr.To("stored"),
 	})
-	f(opts{
-		name:          "Existing Secret, generation disabled, use empty password",
-		secretData:    map[string][]byte{"username": []byte("user"), "password": []byte("")},
-		doNotGenerate: true,
-		wantPassword:  ptr.To(""),
-	})
+}
+
+func TestCreateVMUserSecrets_AlreadyExists(t *testing.T) {
+	f := func(name, toCreatePassword string, wantErr bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			existing := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "vmuser-user", Namespace: "default"},
+				Data:       map[string][]byte{"username": []byte("user"), "password": []byte("stored")},
+			}
+			testClient := k8stools.GetTestClientWithObjects([]runtime.Object{existing})
+			toCreate := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: existing.Name, Namespace: existing.Namespace},
+				Data:       map[string][]byte{"username": []byte("user"), "password": []byte(toCreatePassword)},
+			}
+			err := createVMUserSecrets(ctx, testClient, []*corev1.Secret{toCreate})
+			if wantErr != (err != nil) {
+				t.Fatalf("unexpected error: %v, wantErr: %v", err, wantErr)
+			}
+			got := &corev1.Secret{}
+			if err := testClient.Get(ctx, types.NamespacedName{Namespace: existing.Namespace, Name: existing.Name}, got); err != nil {
+				t.Fatal(err)
+			}
+			if string(got.Data["password"]) != "stored" {
+				t.Fatalf("unexpected password in the Secret: %q", got.Data["password"])
+			}
+		})
+	}
+
+	f("concurrently created Secret has the same credentials", "stored", false)
+	f("concurrently created Secret has another generated password", "generated", true)
 }

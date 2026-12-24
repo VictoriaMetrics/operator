@@ -1,6 +1,7 @@
 package vmauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -167,10 +168,19 @@ func createVMUserSecrets(ctx context.Context, rclient client.Client, secrets []*
 	for i := range secrets {
 		secret := secrets[i]
 		if err := rclient.Create(ctx, secret); err != nil {
-			if k8serrors.IsAlreadyExists(err) {
-				continue
+			if !k8serrors.IsAlreadyExists(err) {
+				return err
 			}
-			return err
+			// the Secret was created concurrently, e.g. by another VMAuth selecting the same VMUser.
+			// It may hold a different generated password than the built config,
+			// so fail and retry with the stored credentials instead of using a mismatched config.
+			existing := &corev1.Secret{}
+			if err := rclient.Get(ctx, types.NamespacedName{Namespace: secret.Namespace, Name: secret.Name}, existing); err != nil {
+				return fmt.Errorf("cannot get already existing VMUser secret=%s/%s: %w", secret.Namespace, secret.Name, err)
+			}
+			if !maps.EqualFunc(existing.Data, secret.Data, bytes.Equal) {
+				return fmt.Errorf("VMUser secret=%s/%s was created concurrently with different credentials, retrying", secret.Namespace, secret.Name)
+			}
 		}
 	}
 	return nil
@@ -306,15 +316,15 @@ func injectAuthSettings(secret *corev1.Secret, vmuser *vmv1beta1.VMUser) (bool, 
 		needUpdate = true
 	}
 
-	existPassword, ok := secret.Data["password"]
+	existPassword := secret.Data["password"]
 	vmUserPassword := vmuser.Spec.Password
 	if vmUserPassword == nil {
 		if !vmuser.Spec.GeneratePassword {
 			// No password set, no generation requested
 			return needUpdate, nil
 		}
-		if !ok {
-			// Existing Secret has no password
+		if len(existPassword) == 0 {
+			// Existing Secret has no password or an empty one
 			password, err := genPassword()
 			if err != nil {
 				return false, fmt.Errorf("cannot generate password for user=%q: %w", vmuser.Name, err)

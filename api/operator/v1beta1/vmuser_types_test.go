@@ -223,6 +223,29 @@ func TestVMUser_AsKey(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "awesome-team-logs-user", Namespace: "harbor"},
 		Spec:       VMUserSpec{JWT: &VMUserJWT{}},
 	}, true, "harbor/jwt:awesome-team-logs-user")
+
+	passwordRef := &corev1.SecretKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: "client-a"},
+		Key:                  "password",
+	}
+
+	// passwordRef is not loaded yet, secret reference must be a part of the key
+	f(&VMUser{
+		ObjectMeta: metav1.ObjectMeta{Name: "user-1", Namespace: "ns"},
+		Spec:       VMUserSpec{Username: ptr.To("some-user"), PasswordRef: passwordRef},
+	}, false, "ns/basicAuth:some-user:passwordRef:ns/client-a/password")
+
+	// password loaded from passwordRef replaces secret reference
+	f(&VMUser{
+		ObjectMeta: metav1.ObjectMeta{Name: "user-1", Namespace: "ns"},
+		Spec:       VMUserSpec{Username: ptr.To("some-user"), PasswordRef: passwordRef, Password: ptr.To("some-password")},
+	}, false, "ns/basicAuth:some-user:some-password")
+
+	// hide masks username and password
+	f(&VMUser{
+		ObjectMeta: metav1.ObjectMeta{Name: "user-1", Namespace: "ns"},
+		Spec:       VMUserSpec{Username: ptr.To("some-user"), PasswordRef: passwordRef, Password: ptr.To("some-password")},
+	}, true, "ns/basicAuth:*****:*****")
 }
 
 func TestVMUser_PrefixedName(t *testing.T) {

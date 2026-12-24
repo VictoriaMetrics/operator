@@ -163,7 +163,7 @@ func (co *ChildObjects[T]) forEachCollectSkipOn(apply func(s T) error, shouldIgn
 		item := valid[idx]
 		if item.GetCreationTimestamp().After(o.GetCreationTimestamp().Time) {
 			item, o = o, item
-			valid[idx] = o
+			valid[idx] = item
 		}
 		err := fmt.Errorf("%s=%s has duplicate id with %s=%s", co.name, o.AsKey(true), co.name, item.AsKey(true))
 		co.setErrorStatus(o, err)

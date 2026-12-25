@@ -302,10 +302,9 @@ victoria-metrics-operator:
     - name: VM_CONFIG_RELOADER_IMAGE
       value: victoriametrics/operator:config-reloader-v0.32.0
 
-  # By default, the operator will watch all the namespaces
-  # If you want to override this behavior, specify the namespace it needs to watch separated by a comma.
-  # Ex: my_namespace1,my_namespace2
-  watchNamespace: ""
+  # By default, the operator will watch all the namespaces.
+  # Specify a list of namespace names to restrict it.
+  watchNamespaces: []
 
   # Count of operator instances (can be increased for HA mode)
   replicaCount: 1
@@ -366,10 +365,9 @@ env:
   - name: VM_CONFIG_RELOADER_IMAGE
     value: victoriametrics/operator:config-reloader-v0.32.0
 
-# By default, the operator will watch all the namespaces
-# If you want to override this behavior, specify the namespace it needs to watch separated by a comma.
-# Ex: my_namespace1,my_namespace2
-watchNamespace: ""
+# By default, the operator will watch all the namespaces.
+# Specify a list of namespace names to restrict it.
+watchNamespaces: []
 
 # Count of operator instances (can be increased for HA mode)
 replicaCount: 1
@@ -395,10 +393,11 @@ By default, the operator will watch all namespaces, but it can be configured to 
 
 If you want to override this behavior, specify the namespace:
 
-- in the `WATCH_NAMESPACE` environment variable.
-- in the `watchNamespace` field in the `values.yaml` file of helm-charts.
+- in the `WATCH_NAMESPACE` environment variable, as a comma-separated list of namespace names;
+- in the `watchNamespaces` list in the `values.yaml` file of Helm charts (see the chart version's values for older releases).
 
-The operator supports comma separated namespace names for this setting.
+See [installing with access to a single namespace](https://docs.victoriametrics.com/operator/setup/#installing-with-access-to-a-single-namespace)
+for a Helm installation when cluster-scoped resources are managed by an administrator.
 
 In namespaced mode, the operator has the following limitations:
 - it cannot make any cluster wide API calls and cannot create cluster-scoped objects such as `ClusterRole` and `ClusterRoleBinding`.

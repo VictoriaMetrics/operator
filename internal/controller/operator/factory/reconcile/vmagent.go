@@ -46,6 +46,7 @@ func VMAgent(ctx context.Context, rclient client.Client, newObj, prevObj *vmv1be
 		if err != nil {
 			return err
 		}
+		newObj.Spec.ShardCount = existingObj.Spec.ShardCount
 		logMessageMetadata := []string{fmt.Sprintf("name=%s, is_prev_nil=%t", nsn.String(), prevObj == nil)}
 		specDiff := diffDeep(newObj.Spec, existingObj.Spec, "spec")
 		needsUpdate := metaChanged || len(specDiff) > 0

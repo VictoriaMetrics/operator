@@ -198,4 +198,85 @@ func TestVMAgentReconcile(t *testing.T) {
 			assert.Empty(t, v.Spec.ConfigMaps)
 		},
 	})
+
+	hpa := &vmv1beta1.EmbeddedHPA{
+		MinReplicas: ptr.To(int32(1)),
+		MaxReplicas: 3,
+	}
+
+	// stale shardCount does not trigger update
+	f(opts{
+		new: getVMAgent(func(v *vmv1beta1.VMAgent) {
+			v.Spec.HPA = hpa
+			v.Spec.ShardCount = ptr.To(int32(1))
+		}),
+		predefinedObjects: []runtime.Object{
+			getVMAgent(func(v *vmv1beta1.VMAgent) {
+				v.Spec.HPA = hpa
+				v.Spec.ShardCount = ptr.To(int32(3))
+				v.Status.UpdateStatus = vmv1beta1.UpdateStatusOperational
+				v.Generation = 1
+				v.Status.ObservedGeneration = 1
+			}),
+		},
+		actions: []k8stools.ClientAction{
+			{Verb: "Get", Kind: "VMAgent", Resource: nn},
+			{Verb: "Get", Kind: "VMAgent", Resource: nn},
+		},
+		validate: func(v *vmv1beta1.VMAgent) {
+			assert.Equal(t, ptr.To(int32(3)), v.Spec.ShardCount)
+		},
+	})
+
+	// live shardCount is kept on spec update
+	f(opts{
+		new: getVMAgent(func(v *vmv1beta1.VMAgent) {
+			v.Spec.HPA = hpa
+			v.Spec.LogLevel = "WARN"
+			v.Spec.ShardCount = ptr.To(int32(1))
+		}),
+		predefinedObjects: []runtime.Object{
+			getVMAgent(func(v *vmv1beta1.VMAgent) {
+				v.Spec.HPA = hpa
+				v.Spec.ShardCount = ptr.To(int32(3))
+				v.Status.UpdateStatus = vmv1beta1.UpdateStatusOperational
+				v.Generation = 1
+				v.Status.ObservedGeneration = 1
+			}),
+		},
+		actions: []k8stools.ClientAction{
+			{Verb: "Get", Kind: "VMAgent", Resource: nn},
+			{Verb: "Update", Kind: "VMAgent", Resource: nn},
+			{Verb: "Get", Kind: "VMAgent", Resource: nn},
+		},
+		validate: func(v *vmv1beta1.VMAgent) {
+			assert.Equal(t, "WARN", v.Spec.LogLevel)
+			assert.Equal(t, ptr.To(int32(3)), v.Spec.ShardCount)
+		},
+	})
+
+	// live shardCount is kept when hpa is removed
+	f(opts{
+		new: getVMAgent(func(v *vmv1beta1.VMAgent) {
+			v.Spec.ShardCount = ptr.To(int32(1))
+		}),
+		predefinedObjects: []runtime.Object{
+			getVMAgent(func(v *vmv1beta1.VMAgent) {
+				v.Spec.HPA = hpa
+				v.Spec.ShardCount = ptr.To(int32(3))
+				v.Status.UpdateStatus = vmv1beta1.UpdateStatusOperational
+				v.Generation = 1
+				v.Status.ObservedGeneration = 1
+			}),
+		},
+		actions: []k8stools.ClientAction{
+			{Verb: "Get", Kind: "VMAgent", Resource: nn},
+			{Verb: "Update", Kind: "VMAgent", Resource: nn},
+			{Verb: "Get", Kind: "VMAgent", Resource: nn},
+		},
+		validate: func(v *vmv1beta1.VMAgent) {
+			assert.Nil(t, v.Spec.HPA)
+			assert.Equal(t, ptr.To(int32(3)), v.Spec.ShardCount)
+		},
+	})
 }

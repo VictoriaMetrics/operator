@@ -541,3 +541,22 @@ spec:
               fieldPath: metadata.namespace
             path: namespace
 ```
+
+## Software Bill of Materials (SBOM)
+
+Every operator and config-reloader container image published to [Docker Hub](https://hub.docker.com/r/victoriametrics/operator) and [Quay.io](https://quay.io/repository/victoriametrics/operator), including the `-ubi` and `-fips` variants, includes an [SPDX](https://spdx.dev/) SBOM attestation generated automatically by BuildKit during `docker buildx build`.
+
+To inspect the SBOM for an image:
+
+```sh
+docker buildx imagetools inspect \
+  docker.io/victoriametrics/operator:vX.Y.Z \
+  --format "{{ json .SBOM }}"
+```
+
+To scan an image using its SBOM attestation with [Trivy](https://github.com/aquasecurity/trivy):
+
+```sh
+trivy image --sbom-sources oci \
+  docker.io/victoriametrics/operator:vX.Y.Z
+```

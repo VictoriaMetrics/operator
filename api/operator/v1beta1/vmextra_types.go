@@ -1855,8 +1855,50 @@ type Condition struct {
 	Message string `json:"message,omitempty"`
 }
 
+// IntOrString wraps intstr.IntOrString in order to render it to YAML as a string,
+// e.g. both 0 and "0" are rendered as "0"
+// +kubebuilder:validation:Type=""
+type IntOrString struct {
+	intstr.IntOrString `json:",inline"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler interface
+func (s *IntOrString) UnmarshalJSON(data []byte) error {
+	err := s.IntOrString.UnmarshalJSON(data)
+	if err != nil {
+		// keep the unsupported value, otherwise it's treated as 0
+		s.IntOrString = intstr.FromString(string(data))
+	}
+	return err
+}
+
+// MarshalYAML implements yaml.Marshaler interface
+func (s IntOrString) MarshalYAML() (any, error) {
+	return s.String(), nil
+}
+
+// UnmarshalYAML implements yaml.Unmarshaler interface
+func (s *IntOrString) UnmarshalYAML(unmarshal func(any) error) error {
+	var v string
+	if err := unmarshal(&v); err != nil {
+		return err
+	}
+	s.IntOrString = intstr.FromString(v)
+	return nil
+}
+
+// IsZero implements yaml.IsZeroer interface
+//
+// Integer 0 is a valid value, so only undefined value and empty string are treated as zero
+func (s *IntOrString) IsZero() bool {
+	return s == nil || s.Type == intstr.String && s.StrVal == ""
+}
+
 // BytesString represents bytes value defined directly as integer
 // or as a string with suffix - kb,mb,gb,tb,KiB,MiB,GiB,TiB
+// +kubebuilder:validation:XIntOrString
+// +kubebuilder:validation:Type=""
+// +kubebuilder:validation:XValidation:rule="type(self) == string || self >= 0",message="must not be negative"
 type BytesString string
 
 var bytesStringRe = regexp.MustCompile(`^[0-9]+(kb|mb|gb|tb|KB|MB|GB|TB|KiB|MiB|GiB|TiB)?$`)

@@ -438,8 +438,12 @@ func (cr *VMUser) AsKey(hide bool) string {
 		} else {
 			id = "basicAuth:" + cr.Name
 		}
-		if cr.Spec.Password != nil {
+		switch {
+		case cr.Spec.Password != nil:
 			id = id + ":" + hideFn(*cr.Spec.Password)
+		case cr.Spec.PasswordRef != nil:
+			// password isn't loaded from the secret yet, so distinguish users by the secret reference
+			id = id + ":" + hideFn("passwordRef:"+cr.PasswordRefAsKey())
 		}
 	}
 	return cr.Namespace + "/" + id

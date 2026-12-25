@@ -1899,6 +1899,213 @@ unauthorized_user:
 `,
 	})
 
+	// same username with different passwords at passwordRef, both users must be kept
+	f(opts{
+		cr: &vmv1beta1.VMAuth{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-vmauth",
+				Namespace: "default",
+			},
+			Spec: vmv1beta1.VMAuthSpec{
+				SelectAllByDefault: true,
+			},
+		},
+		predefinedObjects: []runtime.Object{
+			&vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:              "client-a",
+					Namespace:         "default",
+					CreationTimestamp: metav1.Time{Time: time.Unix(123, 0)},
+				},
+				Spec: vmv1beta1.VMUserSpec{
+					Username: ptr.To("client"),
+					PasswordRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "client-a"},
+						Key:                  "password",
+					},
+					TargetRefs: []vmv1beta1.TargetRef{
+						{
+							Static: &vmv1beta1.StaticRef{URL: "http://client-a"},
+							Paths:  []string{"/"},
+						},
+					},
+				},
+			},
+			&vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:              "client-b",
+					Namespace:         "default",
+					CreationTimestamp: metav1.Time{Time: time.Unix(150, 0)},
+				},
+				Spec: vmv1beta1.VMUserSpec{
+					Username: ptr.To("client"),
+					PasswordRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "client-b"},
+						Key:                  "password",
+					},
+					TargetRefs: []vmv1beta1.TargetRef{
+						{
+							Static: &vmv1beta1.StaticRef{URL: "http://client-b"},
+							Paths:  []string{"/"},
+						},
+					},
+				},
+			},
+			&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "client-a", Namespace: "default"},
+				Data:       map[string][]byte{"password": []byte("old-pass")},
+			},
+			&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "client-b", Namespace: "default"},
+				Data:       map[string][]byte{"password": []byte("new-pass")},
+			},
+		},
+		want: `users:
+- url_prefix:
+  - http://client-a
+  username: client
+  password: old-pass
+- url_prefix:
+  - http://client-b
+  username: client
+  password: new-pass
+`,
+	})
+
+	// same username and different secrets with the same password at passwordRef, only the oldest user must be kept
+	f(opts{
+		cr: &vmv1beta1.VMAuth{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-vmauth",
+				Namespace: "default",
+			},
+			Spec: vmv1beta1.VMAuthSpec{
+				SelectAllByDefault: true,
+			},
+		},
+		predefinedObjects: []runtime.Object{
+			&vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:              "client-a",
+					Namespace:         "default",
+					CreationTimestamp: metav1.Time{Time: time.Unix(123, 0)},
+				},
+				Spec: vmv1beta1.VMUserSpec{
+					Username: ptr.To("client"),
+					PasswordRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "client-a"},
+						Key:                  "password",
+					},
+					TargetRefs: []vmv1beta1.TargetRef{
+						{
+							Static: &vmv1beta1.StaticRef{URL: "http://client-a"},
+							Paths:  []string{"/"},
+						},
+					},
+				},
+			},
+			&vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:              "client-b",
+					Namespace:         "default",
+					CreationTimestamp: metav1.Time{Time: time.Unix(150, 0)},
+				},
+				Spec: vmv1beta1.VMUserSpec{
+					Username: ptr.To("client"),
+					PasswordRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "client-b"},
+						Key:                  "password",
+					},
+					TargetRefs: []vmv1beta1.TargetRef{
+						{
+							Static: &vmv1beta1.StaticRef{URL: "http://client-b"},
+							Paths:  []string{"/"},
+						},
+					},
+				},
+			},
+			&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "client-a", Namespace: "default"},
+				Data:       map[string][]byte{"password": []byte("same-pass")},
+			},
+			&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "client-b", Namespace: "default"},
+				Data:       map[string][]byte{"password": []byte("same-pass")},
+			},
+		},
+		want: `users:
+- url_prefix:
+  - http://client-a
+  username: client
+  password: same-pass
+`,
+	})
+
+	// same username and the same passwordRef, only the oldest user must be kept
+	f(opts{
+		cr: &vmv1beta1.VMAuth{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-vmauth",
+				Namespace: "default",
+			},
+			Spec: vmv1beta1.VMAuthSpec{
+				SelectAllByDefault: true,
+			},
+		},
+		predefinedObjects: []runtime.Object{
+			&vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:              "client-a",
+					Namespace:         "default",
+					CreationTimestamp: metav1.Time{Time: time.Unix(123, 0)},
+				},
+				Spec: vmv1beta1.VMUserSpec{
+					Username: ptr.To("client"),
+					PasswordRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "client"},
+						Key:                  "password",
+					},
+					TargetRefs: []vmv1beta1.TargetRef{
+						{
+							Static: &vmv1beta1.StaticRef{URL: "http://client-a"},
+							Paths:  []string{"/"},
+						},
+					},
+				},
+			},
+			&vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:              "client-b",
+					Namespace:         "default",
+					CreationTimestamp: metav1.Time{Time: time.Unix(150, 0)},
+				},
+				Spec: vmv1beta1.VMUserSpec{
+					Username: ptr.To("client"),
+					PasswordRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "client"},
+						Key:                  "password",
+					},
+					TargetRefs: []vmv1beta1.TargetRef{
+						{
+							Static: &vmv1beta1.StaticRef{URL: "http://client-b"},
+							Paths:  []string{"/"},
+						},
+					},
+				},
+			},
+			&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "client", Namespace: "default"},
+				Data:       map[string][]byte{"password": []byte("pass")},
+			},
+		},
+		want: `users:
+- url_prefix:
+  - http://client-a
+  username: client
+  password: pass
+`,
+	})
+
 	// with targetRef basicauth secret refs and headers
 	f(opts{
 		cr: &vmv1beta1.VMAuth{

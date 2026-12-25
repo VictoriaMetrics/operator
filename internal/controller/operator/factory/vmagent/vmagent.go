@@ -45,6 +45,7 @@ const (
 	persistentQueueMountName    = "persistent-queue-data"
 	globalRelabelingName        = "global_relabeling.yaml"
 	urlRelabelingName           = "url_relabeling-%s.yaml"
+	remoteWriteStreamAggrName   = "RWS_%s-CM-STREAM-AGGR-CONF"
 	globalAggregationConfigName = "global_aggregation.yaml"
 
 	tlsAssetsDir          = "/etc/vmagent-tls/certs"
@@ -838,17 +839,59 @@ func patchShardContainers(containers []corev1.Container, shardNum, shardCount in
 	}
 }
 
-// buildURLRelabelingKeys returns per-remoteWrite configmap keys for url relabeling configs.
+// remoteWriteDestination contains remoteWrite fields that define where and as whom data is written.
 //
-// Keys are derived from the remoteWrite entry instead of its position in spec.remoteWrite.
+// Fields that are mounted as hot-reloaded files (relabeling, stream aggregation rules) must not be here,
+// otherwise their change renames the files and rolls out pods instead of reloading them.
+type remoteWriteDestination struct {
+	URL               string                       `json:"url"`
+	Headers           []string                     `json:"headers,omitempty"`
+	BasicAuthUsername *corev1.SecretKeySelector    `json:"basicAuthUsername,omitempty"`
+	BearerTokenSecret *corev1.SecretKeySelector    `json:"bearerTokenSecret,omitempty"`
+	OAuth2ClientID    *vmv1beta1.SecretOrConfigMap `json:"oauth2ClientID,omitempty"`
+	OAuth2TokenURL    string                       `json:"oauth2TokenURL,omitempty"`
+	TLSCert           *vmv1beta1.SecretOrConfigMap `json:"tlsCert,omitempty"`
+	TLSCertFile       string                       `json:"tlsCertFile,omitempty"`
+	AWSRegion         string                       `json:"awsRegion,omitempty"`
+	AWSRoleARN        string                       `json:"awsRoleARN,omitempty"`
+	AWSService        string                       `json:"awsService,omitempty"`
+}
+
+// buildRemoteWriteKeys returns per-remoteWrite keys for configmap files mounted into pods.
+//
+// Keys are derived from the remoteWrite destination instead of its position in spec.remoteWrite,
 // See https://github.com/VictoriaMetrics/operator/issues/2915
-func buildURLRelabelingKeys(rws []vmv1beta1.VMAgentRemoteWriteSpec) ([]string, error) {
+func buildRemoteWriteKeys(rws []vmv1beta1.VMAgentRemoteWriteSpec) ([]string, error) {
 	keys := make([]string, len(rws))
 	seen := make(map[string]int, len(rws))
 	for i, rw := range rws {
-		rw.UrlRelabelConfig = nil
-		rw.InlineUrlRelabelConfig = nil
-		data, err := json.Marshal(rw)
+		dst := remoteWriteDestination{
+			URL:               rw.URL,
+			Headers:           rw.Headers,
+			BearerTokenSecret: rw.BearerTokenSecret,
+		}
+		// empty references are skipped, so setting an unrelated field of a section keeps the key
+		if rw.BasicAuth != nil && len(rw.BasicAuth.Username.Name) > 0 {
+			dst.BasicAuthUsername = &rw.BasicAuth.Username
+		}
+		if rw.OAuth2 != nil {
+			if len(rw.OAuth2.ClientID.PrefixedName()) > 0 {
+				dst.OAuth2ClientID = &rw.OAuth2.ClientID
+			}
+			dst.OAuth2TokenURL = rw.OAuth2.TokenURL
+		}
+		if rw.TLSConfig != nil {
+			if len(rw.TLSConfig.Cert.PrefixedName()) > 0 {
+				dst.TLSCert = &rw.TLSConfig.Cert
+			}
+			dst.TLSCertFile = rw.TLSConfig.CertFile
+		}
+		if rw.AWS != nil {
+			dst.AWSRegion = rw.AWS.Region
+			dst.AWSRoleARN = rw.AWS.RoleARN
+			dst.AWSService = rw.AWS.Service
+		}
+		data, err := json.Marshal(dst)
 		if err != nil {
 			return nil, fmt.Errorf("cannot serialize remoteWrite entry %d: %w", i, err)
 		}
@@ -858,7 +901,7 @@ func buildURLRelabelingKeys(rws []vmv1beta1.VMAgentRemoteWriteSpec) ([]string, e
 			key = fmt.Sprintf("%s-%d", hash, n)
 		}
 		seen[hash]++
-		keys[i] = fmt.Sprintf(urlRelabelingName, key)
+		keys[i] = key
 	}
 	return keys, nil
 }
@@ -891,7 +934,7 @@ func buildRelabelingsAssets(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) (*core
 		}
 	}
 	// per remoteWrite section.
-	urlRelabelingKeys, err := buildURLRelabelingKeys(cr.Spec.RemoteWrite)
+	rwKeys, err := buildRemoteWriteKeys(cr.Spec.RemoteWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -904,7 +947,7 @@ func buildRelabelingsAssets(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) (*core
 				return nil, fmt.Errorf("cannot serialize urlRelabelConfig as yaml: %w", err)
 			}
 			if len(data) > 0 {
-				cfgCM.Data[urlRelabelingKeys[i]] = string(data)
+				cfgCM.Data[fmt.Sprintf(urlRelabelingName, rwKeys[i])] = string(data)
 			}
 		}
 		if rw.UrlRelabelConfig != nil {
@@ -913,7 +956,7 @@ func buildRelabelingsAssets(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) (*core
 				return nil, fmt.Errorf("cannot fetch configmap: %s, err: %w", rw.UrlRelabelConfig.Name, err)
 			}
 			if len(data) > 0 {
-				cfgCM.Data[urlRelabelingKeys[i]] += data
+				cfgCM.Data[fmt.Sprintf(urlRelabelingName, rwKeys[i])] += data
 			}
 		}
 	}
@@ -966,6 +1009,10 @@ func buildStreamAggrConfig(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) (*corev
 		}
 	}
 
+	rwKeys, err := buildRemoteWriteKeys(cr.Spec.RemoteWrite)
+	if err != nil {
+		return nil, err
+	}
 	for i := range cr.Spec.RemoteWrite {
 		rw := cr.Spec.RemoteWrite[i]
 		if rw.StreamAggrConfig != nil {
@@ -976,7 +1023,7 @@ func buildStreamAggrConfig(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) (*corev
 					return nil, fmt.Errorf("cannot serialize relabelConfig as yaml: %w", err)
 				}
 				if len(data) > 0 {
-					cfgCM.Data[rw.AsConfigMapKey(i, "stream-aggr-conf")] = string(data)
+					cfgCM.Data[fmt.Sprintf(remoteWriteStreamAggrName, rwKeys[i])] = string(data)
 				}
 			}
 			if c.RuleConfigMap != nil {
@@ -985,7 +1032,7 @@ func buildStreamAggrConfig(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) (*corev
 					return nil, err
 				}
 				if len(data) > 0 {
-					cfgCM.Data[rw.AsConfigMapKey(i, "stream-aggr-conf")] += data
+					cfgCM.Data[fmt.Sprintf(remoteWriteStreamAggrName, rwKeys[i])] += data
 				}
 			}
 
@@ -1089,9 +1136,13 @@ func buildRemoteWriteArgs(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) ([]strin
 		var streamAggrKeys []string
 
 		var relabelConfigs []*vmv1beta1.CommonRelabelParams
-		relabelKeys, err := buildURLRelabelingKeys(remoteTargets)
+		rwKeys, err := buildRemoteWriteKeys(remoteTargets)
 		if err != nil {
 			return nil, err
+		}
+		relabelKeys := make([]string, len(rwKeys))
+		for i, key := range rwKeys {
+			relabelKeys[i] = fmt.Sprintf(urlRelabelingName, key)
 		}
 
 		var maxDiskUsagesPerRW []string
@@ -1203,7 +1254,7 @@ func buildRemoteWriteArgs(cr *vmv1beta1.VMAgent, ac *build.AssetsCache) ([]strin
 				awsUseSigv4.Add(strconv.FormatBool(rw.AWS.UseSigv4), i)
 			}
 			streamAggrConfigs = append(streamAggrConfigs, rw.StreamAggrConfig)
-			streamAggrKeys = append(streamAggrKeys, rw.AsConfigMapKey(i, "stream-aggr-conf"))
+			streamAggrKeys = append(streamAggrKeys, fmt.Sprintf(remoteWriteStreamAggrName, rwKeys[i]))
 			if rw.MaxDiskUsage != nil {
 				maxDiskUsagesPerRW = append(maxDiskUsagesPerRW, rw.MaxDiskUsage.String())
 				hasAnyDiskUsagesSet = true

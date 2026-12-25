@@ -1176,7 +1176,7 @@ func TestBuildRemoteWriteArgs(t *testing.T) {
 			`-remoteWrite.maxDiskUsagePerURL=1073741824`,
 			`-remoteWrite.url=localhost:8429,remote-1:8429,remote-1:8429`,
 			`-remoteWrite.tlsInsecureSkipVerify=true,true,true`,
-			`-remoteWrite.urlRelabelConfig=/etc/vm/relabeling/url_relabeling-E59A87BCB68EFA40.yaml,,/etc/vm/relabeling/url_relabeling-A59D778937322B87-1.yaml`,
+			`-remoteWrite.urlRelabelConfig=/etc/vm/relabeling/url_relabeling-82FEAC7519B300F7.yaml,,/etc/vm/relabeling/url_relabeling-667930ADB090AFF4-1.yaml`,
 			`-remoteWrite.tmpDataPath=/tmp/vmagent-remotewrite-data`,
 		},
 	})
@@ -1567,7 +1567,7 @@ func TestBuildRemoteWriteArgs(t *testing.T) {
 		},
 		want: []string{
 			`-remoteWrite.maxDiskUsagePerURL=1073741824`,
-			`-remoteWrite.streamAggr.config=/etc/vm/stream-aggr/RWS_0-CM-STREAM-AGGR-CONF,/etc/vm/stream-aggr/RWS_1-CM-STREAM-AGGR-CONF`,
+			`-remoteWrite.streamAggr.config=/etc/vm/stream-aggr/RWS_82FEAC7519B300F7-CM-STREAM-AGGR-CONF,/etc/vm/stream-aggr/RWS_DBA221B9F30E78C9-CM-STREAM-AGGR-CONF`,
 			`-remoteWrite.streamAggr.dedupInterval=10s,`,
 			`-remoteWrite.streamAggr.ignoreFirstSampleInterval=10m,`,
 			`-remoteWrite.streamAggr.keepInput=false,true`,
@@ -1600,7 +1600,7 @@ func TestBuildRemoteWriteArgs(t *testing.T) {
 		},
 		want: []string{
 			`-remoteWrite.maxDiskUsagePerURL=1073741824`,
-			`-remoteWrite.streamAggr.config=/etc/vm/stream-aggr/RWS_0-CM-STREAM-AGGR-CONF`,
+			`-remoteWrite.streamAggr.config=/etc/vm/stream-aggr/RWS_DBA221B9F30E78C9-CM-STREAM-AGGR-CONF`,
 			`-remoteWrite.streamAggr.dedupInterval=10s`,
 			`-remoteWrite.streamAggr.keepInput=true`,
 			`-remoteWrite.url=localhost:8431`,
@@ -1630,7 +1630,7 @@ func TestBuildRemoteWriteArgs(t *testing.T) {
 		},
 		want: []string{
 			`-remoteWrite.maxDiskUsagePerURL=1073741824`,
-			`-remoteWrite.streamAggr.config=/etc/vm/stream-aggr/RWS_0-CM-STREAM-AGGR-CONF`,
+			`-remoteWrite.streamAggr.config=/etc/vm/stream-aggr/RWS_DBA221B9F30E78C9-CM-STREAM-AGGR-CONF`,
 			`-remoteWrite.url=localhost:8431`,
 			`-remoteWrite.tmpDataPath=/tmp/vmagent-remotewrite-data`,
 		},
@@ -1681,7 +1681,7 @@ func TestBuildRemoteWriteArgs(t *testing.T) {
 		},
 		want: []string{
 			`-remoteWrite.maxDiskUsagePerURL=1073741824`,
-			`-remoteWrite.streamAggr.config=,/etc/vm/stream-aggr/RWS_1-CM-STREAM-AGGR-CONF,,/etc/vm/stream-aggr/RWS_3-CM-STREAM-AGGR-CONF,`,
+			`-remoteWrite.streamAggr.config=,/etc/vm/stream-aggr/RWS_82FEAC7519B300F7-CM-STREAM-AGGR-CONF,,/etc/vm/stream-aggr/RWS_DBA221B9F30E78C9-CM-STREAM-AGGR-CONF,`,
 			`-remoteWrite.streamAggr.dedupInterval=,10s,,,`,
 			`-remoteWrite.streamAggr.keepInput=false,true,false,false,false`,
 			`-remoteWrite.url=localhost:8428,localhost:8429,localhost:8430,localhost:8431,localhost:8432`,
@@ -2248,12 +2248,19 @@ func TestCreateOrUpdateRelabelConfigsAssets(t *testing.T) {
 	})
 }
 
-func TestURLRelabelingFollowsRemoteWriteEntry(t *testing.T) {
-	newRW := func(url, header, tenant string) vmv1beta1.VMAgentRemoteWriteSpec {
+func TestConfigFilesFollowRemoteWriteEntry(t *testing.T) {
+	newRW := func(url, header, team string) vmv1beta1.VMAgentRemoteWriteSpec {
 		rw := vmv1beta1.VMAgentRemoteWriteSpec{
 			URL: url,
 			InlineUrlRelabelConfig: []*vmv1beta1.RelabelConfig{
-				{Action: "keep", SourceLabels: []string{"namespace"}, Regex: []string{tenant}},
+				{Action: "keep", SourceLabels: []string{"namespace"}, Regex: []string{team}},
+			},
+			StreamAggrConfig: &vmv1beta1.StreamAggrConfig{
+				Rules: []vmv1beta1.StreamAggrRule{{
+					Match:    vmv1beta1.StringOrArray{fmt.Sprintf(`{namespace=%q}`, team)},
+					Interval: "1m",
+					Outputs:  []string{"total"},
+				}},
 			},
 		}
 		if header != "" {
@@ -2270,40 +2277,45 @@ func TestURLRelabelingFollowsRemoteWriteEntry(t *testing.T) {
 	type opts struct {
 		prev []vmv1beta1.VMAgentRemoteWriteSpec
 		next []vmv1beta1.VMAgentRemoteWriteSpec
-		// relabeling rule, which pods with prev args must apply to each prev entry
 		want []string
 	}
 	f := func(o opts) {
 		t.Helper()
 		ctx := context.Background()
-		cl := k8stools.GetTestClientWithObjects(nil)
-		ac := build.NewAssetsCache(ctx, cl, nil)
+		ac := build.NewAssetsCache(ctx, k8stools.GetTestClientWithObjects(nil), nil)
 
-		// pods, which are not rolled out yet, keep args built for prev entries
+		// pods that are not rolled out yet keep args built for prev entries
 		prevArgs, err := buildRemoteWriteArgs(newCR(o.prev), ac)
 		assert.NoError(t, err)
-		var prevFiles []string
-		for _, arg := range prevArgs {
-			if v, ok := strings.CutPrefix(arg, "-remoteWrite.urlRelabelConfig="); ok {
-				prevFiles = strings.Split(v, ",")
-			}
-		}
-		assert.Len(t, prevFiles, len(o.prev))
 
-		// but hot-reload relabeling files from the configmap built for next entries
-		cm, err := buildRelabelingsAssets(newCR(o.next), ac)
+		// but hot-reload files from configmaps built for next entries
+		relabelCM, err := buildRelabelingsAssets(newCR(o.next), ac)
 		assert.NoError(t, err)
-		assert.Len(t, cm.Data, len(o.next))
+		streamAggrCM, err := buildStreamAggrConfig(newCR(o.next), ac)
+		assert.NoError(t, err)
 
-		for i, file := range prevFiles {
-			data, ok := cm.Data[path.Base(file)]
-			if o.want[i] == "" {
-				assert.False(t, ok, "unexpected relabeling file for removed entry %d", i)
-				continue
+		check := func(flag string, cm *corev1.ConfigMap) {
+			t.Helper()
+			assert.Len(t, cm.Data, len(o.next))
+			var files []string
+			for _, arg := range prevArgs {
+				if v, ok := strings.CutPrefix(arg, flag+"="); ok {
+					files = strings.Split(v, ",")
+				}
 			}
-			assert.True(t, ok, "missing relabeling file for entry %d", i)
-			assert.Contains(t, data, o.want[i])
+			assert.Len(t, files, len(o.prev))
+			for i, file := range files {
+				data, ok := cm.Data[path.Base(file)]
+				if o.want[i] == "" {
+					assert.False(t, ok, "%s: unexpected file for removed entry %d", flag, i)
+					continue
+				}
+				assert.True(t, ok, "%s: missing file for entry %d", flag, i)
+				assert.Contains(t, data, o.want[i], "%s: wrong file for entry %d", flag, i)
+			}
 		}
+		check("-remoteWrite.urlRelabelConfig", relabelCM)
+		check("-remoteWrite.streamAggr.config", streamAggrCM)
 	}
 
 	vmA := newRW("http://vm-a:8428/api/v1/write", "", "team-a")
@@ -2341,7 +2353,84 @@ func TestURLRelabelingFollowsRemoteWriteEntry(t *testing.T) {
 	})
 }
 
+func TestBuildRemoteWriteKeys(t *testing.T) {
+	base := func() vmv1beta1.VMAgentRemoteWriteSpec {
+		return vmv1beta1.VMAgentRemoteWriteSpec{URL: "http://vm:8428/api/v1/write"}
+	}
+	key := func(rw vmv1beta1.VMAgentRemoteWriteSpec) string {
+		t.Helper()
+		keys, err := buildRemoteWriteKeys([]vmv1beta1.VMAgentRemoteWriteSpec{rw})
+		assert.NoError(t, err)
+		return keys[0]
+	}
+	f := func(name string, change func(rw *vmv1beta1.VMAgentRemoteWriteSpec), wantSame bool) {
+		t.Helper()
+		rw := base()
+		change(&rw)
+		if wantSame {
+			assert.Equal(t, key(base()), key(rw), name)
+		} else {
+			assert.NotEqual(t, key(base()), key(rw), name)
+		}
+	}
+
+	// hot-reloaded files and fields that do not change the destination must keep the key
+	f("inlineUrlRelabelConfig", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.InlineUrlRelabelConfig = []*vmv1beta1.RelabelConfig{{Action: "drop"}}
+	}, true)
+	f("urlRelabelConfig", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.UrlRelabelConfig = &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "relabel"}, Key: "rules"}
+	}, true)
+	f("streamAggrConfig", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.StreamAggrConfig = &vmv1beta1.StreamAggrConfig{Rules: []vmv1beta1.StreamAggrRule{{Interval: "1m", Outputs: []string{"total"}}}}
+	}, true)
+	f("oauth2.endpointParams", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.OAuth2 = &vmv1beta1.OAuth2{EndpointParams: map[string]string{"param": "value"}}
+	}, true)
+	f("sendTimeout", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.SendTimeout = ptr.To("10s")
+	}, true)
+	f("queues", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.Queues = ptr.To[int32](4)
+	}, true)
+
+	// fields that define the destination must change the key
+	f("url", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.URL = "http://other-vm:8428/api/v1/write"
+	}, false)
+	f("headers", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.Headers = []string{"TenantID: a"}
+	}, false)
+	f("basicAuth.username", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.BasicAuth = &vmv1beta1.BasicAuth{Username: corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "user"}}
+	}, false)
+	f("bearerTokenSecret", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.BearerTokenSecret = &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "token"}
+	}, false)
+	f("oauth2.tokenURL", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.OAuth2 = &vmv1beta1.OAuth2{TokenURL: "http://oauth2/token"}
+	}, false)
+	f("tlsConfig.certFile", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.TLSConfig = &vmv1beta1.TLSConfig{CertFile: "/etc/certs/client.crt"}
+	}, false)
+	f("aws.roleARN", func(rw *vmv1beta1.VMAgentRemoteWriteSpec) {
+		rw.AWS = &vmv1beta1.AWS{RoleARN: "arn:aws:iam::123:role/writer"}
+	}, false)
+
+	// entries with the same destination get a numeric suffix
+	keys, err := buildRemoteWriteKeys([]vmv1beta1.VMAgentRemoteWriteSpec{base(), base()})
+	assert.NoError(t, err)
+	assert.Equal(t, keys[0]+"-1", keys[1])
+}
+
 func TestCreateOrUpdateStreamAggrConfig(t *testing.T) {
+	// remoteWriteKey returns stream aggregation configmap key for remoteWrite entry with the given url
+	remoteWriteKey := func(url string) string {
+		t.Helper()
+		keys, err := buildRemoteWriteKeys([]vmv1beta1.VMAgentRemoteWriteSpec{{URL: url}})
+		assert.NoError(t, err)
+		return fmt.Sprintf(remoteWriteStreamAggrName, keys[0])
+	}
 	type opts struct {
 		cr                *vmv1beta1.VMAgent
 		predefinedObjects []runtime.Object
@@ -2387,7 +2476,7 @@ func TestCreateOrUpdateStreamAggrConfig(t *testing.T) {
 			},
 		},
 		validate: func(cm *corev1.ConfigMap) {
-			data, ok := cm.Data["RWS_0-CM-STREAM-AGGR-CONF"]
+			data, ok := cm.Data[remoteWriteKey("localhost:8429")]
 			assert.True(t, ok)
 			wantGlobal := `- interval: 1m
   outputs:
@@ -2451,7 +2540,7 @@ func TestCreateOrUpdateStreamAggrConfig(t *testing.T) {
   - pod
 `
 			assert.Equal(t, wantGlobal, globalData)
-			remoteData, ok := cm.Data["RWS_0-CM-STREAM-AGGR-CONF"]
+			remoteData, ok := cm.Data[remoteWriteKey("localhost:8429")]
 			assert.True(t, ok)
 			wantRemote := `- match:
   - '{__name__="count1"}'
@@ -2505,7 +2594,7 @@ func TestCreateOrUpdateStreamAggrConfig(t *testing.T) {
 			},
 		},
 		validate: func(cm *corev1.ConfigMap) {
-			data, ok := cm.Data["RWS_0-CM-STREAM-AGGR-CONF"]
+			data, ok := cm.Data[remoteWriteKey("localhost:8429")]
 			assert.True(t, ok)
 			wantGlobal := `- match:
   - '{__name__="count1"}'
@@ -2758,7 +2847,7 @@ containers:
         - -remoteWrite.tlsInsecureSkipVerify=true
         - -remoteWrite.tmpDataPath=/tmp/vmagent-remotewrite-data
         - -remoteWrite.url=localhost:8429
-        - -remoteWrite.urlRelabelConfig=/etc/vm/relabeling/url_relabeling-E59A87BCB68EFA40.yaml
+        - -remoteWrite.urlRelabelConfig=/etc/vm/relabeling/url_relabeling-82FEAC7519B300F7.yaml
       ports:
         - name: http
           containerport: 8425

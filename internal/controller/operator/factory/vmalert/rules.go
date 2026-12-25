@@ -23,7 +23,8 @@ import (
 
 // CreateOrUpdateRuleConfigMaps conditionally selects vmrules and stores content at configmaps.
 // Alerting rules are dropped when hasNotifiers is false, since vmalert would have nowhere to
-// send them; recording rules are unaffected.
+// send them. Recording rules are dropped when cr has no remote write configured, since vmalert
+// rejects the whole config in this case.
 func CreateOrUpdateRuleConfigMaps(ctx context.Context, rclient client.Client, cr *vmv1beta1.VMAlert, childCR *vmv1beta1.VMRule, hasNotifiers bool) ([]string, error) {
 	// fast path
 	if cr.IsUnmanaged() {
@@ -93,8 +94,9 @@ type parsedObjects struct {
 }
 
 // selectRules selects rule groups for cr. When hasNotifiers is false, alerting rules are
-// dropped from each group (vmalert has nowhere to send them); groups left with no rules are
-// skipped entirely. Recording rules are always kept.
+// dropped from each group (vmalert has nowhere to send them). When cr has no remote write configured,
+// recording rules are dropped (vmalert rejects the whole config with them). Groups left with no rules
+// are skipped entirely.
 func selectRules(ctx context.Context, rclient client.Client, cr *vmv1beta1.VMAlert, hasNotifiers bool) (*parsedObjects, []vmv1beta1.RuleGroup, error) {
 	var rules []*vmv1beta1.VMRule
 	var nsn []string
@@ -123,6 +125,7 @@ func selectRules(ctx context.Context, rclient client.Client, cr *vmv1beta1.VMAle
 	}
 	pos := &parsedObjects{rules: build.NewChildObjects("vmrule", rules, nsn)}
 	var groups []vmv1beta1.RuleGroup
+	hasRemoteWrite := cr.HasRemoteWriteConfigured()
 	pos.rules.ForEachCollectSkipInvalid(func(rule *vmv1beta1.VMRule) error {
 		if !build.MustSkipRuntimeValidation() {
 			if err := rule.Validate(); err != nil {
@@ -149,6 +152,17 @@ func selectRules(ctx context.Context, rclient client.Client, cr *vmv1beta1.VMAle
 					continue
 				}
 			}
+			if !hasRemoteWrite {
+				before := len(group.Rules)
+				group.Rules = dropRecordingRules(group.Rules)
+				if len(group.Rules) != before {
+					logger.WithContext(ctx).Info("ignoring recording rules: vmalert has no remoteWrite configured",
+						"vmrule", rule.Name, "group", group.Name)
+				}
+				if len(group.Rules) == 0 {
+					continue
+				}
+			}
 			groups = append(groups, group)
 		}
 		return nil
@@ -162,6 +176,18 @@ func dropAlertingRules(rules []vmv1beta1.Rule) []vmv1beta1.Rule {
 	filtered := make([]vmv1beta1.Rule, 0, len(rules))
 	for _, r := range rules {
 		if r.Alert != "" {
+			continue
+		}
+		filtered = append(filtered, r)
+	}
+	return filtered
+}
+
+// dropRecordingRules returns rules with recording rules removed, keeping alerting rules.
+func dropRecordingRules(rules []vmv1beta1.Rule) []vmv1beta1.Rule {
+	filtered := make([]vmv1beta1.Rule, 0, len(rules))
+	for _, r := range rules {
+		if r.Record != "" {
 			continue
 		}
 		filtered = append(filtered, r)

@@ -27,6 +27,10 @@ If no notifier is configured:
 - alerting rules from `VMRule`s are skipped, and only their recording rules are loaded;
 - `VMAlert` with `rulePath` fails to reconcile, since the operator can't check whether these files contain alerting rules.
 
+Recording rules need a remote write target, configured with `remoteWrite`, the `remoteWrite.url` flag in `extraArgs`,
+or the `remoteWrite_url` environment variable in `extraEnvs` or `extraEnvsFrom`.
+If it is not configured, recording rules from `VMRule`s are skipped, and only their alerting rules are loaded.
+
 For other config parameters check [doc](https://docs.victoriametrics.com/operator/api/#v1beta1-vmalert).
 
 For each `VMAlert` resource, the Operator deploys a properly configured `Deployment` in the same namespace.

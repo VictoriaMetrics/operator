@@ -453,14 +453,16 @@ func (pos *parsedObjects) generateConfig(cr *vmv1beta1.VMAuth, objURLs map[strin
 
 	var cfgUsers []yaml.MapSlice
 
-	pos.users.ForEachCollectSkipInvalid(func(user *vmv1beta1.VMUser) error {
+	if err := pos.users.ForEachCollectSkipInvalidUnlessFetchFailed(func(user *vmv1beta1.VMUser) error {
 		userCfg, err := genUserCfg(user, objURLs, cr, ac)
 		if err != nil {
 			return err
 		}
 		cfgUsers = append(cfgUsers, userCfg)
 		return nil
-	})
+	}); err != nil {
+		return nil, fmt.Errorf("cannot build config from VMUser objects: %w", err)
+	}
 
 	if len(cfgUsers) > 0 {
 		cfg = yaml.MapSlice{

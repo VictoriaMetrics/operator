@@ -134,7 +134,7 @@ func (pos *parsedObjects) buildConfig(cr *vmv1beta1.VMAlertmanager, data []byte,
 	if len(pos.configs.All()) > 0 {
 		var subRoutes []yaml.MapSlice
 		var timeIntervals []yaml.MapSlice
-		pos.configs.ForEachCollectSkipInvalid(func(cfg *vmv1beta1.VMAlertmanagerConfig) error {
+		if err := pos.configs.ForEachCollectSkipInvalidUnlessFetchFailed(func(cfg *vmv1beta1.VMAlertmanagerConfig) error {
 			if !build.MustSkipRuntimeValidation() {
 				if err := cfg.Validate(); err != nil {
 					return err
@@ -174,7 +174,9 @@ func (pos *parsedObjects) buildConfig(cr *vmv1beta1.VMAlertmanager, data []byte,
 				timeIntervals = append(timeIntervals, mtis...)
 			}
 			return nil
-		})
+		}); err != nil {
+			return nil, fmt.Errorf("cannot build config from VMAlertmanagerConfig objects: %w", err)
+		}
 		if len(subRoutes) > 0 {
 			baseCfg.Route.Routes = append(baseCfg.Route.Routes, subRoutes...)
 		}

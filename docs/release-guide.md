@@ -35,7 +35,7 @@ menu:
    ```
 1. Go to the GitHub [Releases page](https://github.com/VictoriaMetrics/operator/releases) and click `Draft a new release` for the `vX.Y.Z` tag.
 1. Paste this release's section from [CHANGELOG.md](https://github.com/VictoriaMetrics/operator/blob/master/docs/CHANGELOG.md) into the release description, then publish the release.
-   Publishing starts the [Release](https://github.com/VictoriaMetrics/operator/actions/workflows/release.yaml) workflow. It builds, pushes and signs the operator and config-reloader images, builds the OLM bundle,
+   Publishing starts the [Release](https://github.com/VictoriaMetrics/operator/actions/workflows/release.yaml) workflow. It builds, pushes and signs the operator and config-reloader images with SBOM attestations attached, builds the OLM bundle,
    and attaches `install-no-webhook.yaml`, `install-with-webhook.yaml`, `crd.yaml` and `olm-bundle.tar.gz` to the release.
 
 

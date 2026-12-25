@@ -142,7 +142,7 @@ var _ = Describe("test vmagent Controller", Label("vm", "agent", "vmagent"), fun
 					vmagentCnt := dep.Spec.Template.Spec.Containers[0]
 					Expect(vmagentCnt.Name).To(Equal("vmagent"))
 					Expect(vmagentCnt.VolumeMounts).To(HaveLen(6))
-					Expect(vmagentCnt.Args).To(ContainElements("-remoteWrite.streamAggr.config=,/etc/vm/stream-aggr/RWS_1-CM-STREAM-AGGR-CONF", "-remoteWrite.urlRelabelConfig=/etc/vm/relabeling/url_relabeling-0.yaml,"))
+					Expect(vmagentCnt.Args).To(ContainElements("-remoteWrite.streamAggr.config=,/etc/vm/stream-aggr/RWS_20E7D5E561731B7D-CM-STREAM-AGGR-CONF", "-remoteWrite.urlRelabelConfig=/etc/vm/relabeling/url_relabeling-981AF288F86EF0DF.yaml,"))
 				},
 			),
 			Entry("with 1 replica", "replica-1", &vmv1beta1.VMAgent{

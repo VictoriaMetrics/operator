@@ -218,7 +218,7 @@ docker-push: ## Push docker image with the manager.
 	$(CONTAINER_TOOL) push $(REGISTRY)/$(ORG)/$(REPO):$(TAG)
 
 .PHONY: docker-push-config-reloader
-docker-push-config-reloader: ## Push config-reloader docker image with the manager.
+docker-push-config-reloader: ## Push docker image with config-reloader.
 	$(MAKE) TAG=config-reloader-$(TAG) docker-push
 
 # PLATFORMS defines the target platforms for the manager image be built to provide support to multiple
@@ -257,12 +257,12 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	rm Dockerfile.cross
 
 publish:
-	TAG=$(TAG) ROOT=./cmd $(MAKE) docker-buildx
-	TAG=$(TAG)-ubi BASEIMAGE=$(UBI_BASEIMAGE) ROOT=./cmd $(MAKE) docker-buildx
-	TAG=$(TAG)-fips GODEBUG_BUILD_ARGS=fips140=only FIPS_BUILD_VERSION=$(FIPS_VERSION) ROOT=./cmd $(MAKE) docker-buildx
-	TAG=config-reloader-$(TAG) COMPONENT=config-reloader ROOT=./cmd/config-reloader $(MAKE) docker-buildx
-	TAG=config-reloader-$(TAG)-ubi BASEIMAGE=$(UBI_BASEIMAGE) COMPONENT=config-reloader ROOT=./cmd/config-reloader $(MAKE) docker-buildx
-	TAG=config-reloader-$(TAG)-fips COMPONENT=config-reloader GODEBUG_BUILD_ARGS=fips140=only FIPS_BUILD_VERSION=$(FIPS_VERSION) ROOT=./cmd/config-reloader $(MAKE) docker-buildx
+	$(MAKE) TAG=$(TAG) ROOT=./cmd docker-buildx
+	$(MAKE) TAG=$(TAG)-ubi BASEIMAGE=$(UBI_BASEIMAGE) ROOT=./cmd docker-buildx
+	$(MAKE) TAG=$(TAG)-fips GODEBUG_BUILD_ARGS=fips140=only FIPS_BUILD_VERSION=$(FIPS_VERSION) ROOT=./cmd docker-buildx
+	$(MAKE) TAG=config-reloader-$(TAG) COMPONENT=config-reloader ROOT=./cmd/config-reloader docker-buildx
+	$(MAKE) TAG=config-reloader-$(TAG)-ubi BASEIMAGE=$(UBI_BASEIMAGE) COMPONENT=config-reloader ROOT=./cmd/config-reloader docker-buildx
+	$(MAKE) TAG=config-reloader-$(TAG)-fips COMPONENT=config-reloader GODEBUG_BUILD_ARGS=fips140=only FIPS_BUILD_VERSION=$(FIPS_VERSION) ROOT=./cmd/config-reloader docker-buildx
 
 COSIGN ?= $(shell which cosign 2>/dev/null || echo $(COSIGN_BIN))
 

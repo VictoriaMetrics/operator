@@ -28,6 +28,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -117,6 +118,9 @@ func (r *VMAgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 	if err = finalize.AddFinalizer(ctx, r.Client, &instance); err != nil {
 		return
 	}
+	if err = setDefaultShardCount(ctx, r.Client, &instance); err != nil {
+		return
+	}
 	r.Client.Scheme().Default(&instance)
 
 	result, err = reconcileAndTrackStatus(ctx, r.Client, instance.DeepCopy(), r.name, func() (ctrl.Result, error) {
@@ -131,6 +135,19 @@ func (r *VMAgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 	}
 
 	return
+}
+
+// HPA does not scale a target with zero replicas unless minReplicas is zero.
+func setDefaultShardCount(ctx context.Context, rclient client.Client, cr *vmv1beta1.VMAgent) error {
+	if cr.Paused() || cr.Spec.HPA == nil || cr.Spec.DaemonSetMode || cr.IsSharded() || cr.Spec.HPA.GetMinReplicas() == 0 {
+		return nil
+	}
+	patch := client.MergeFromWithOptions(cr.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	cr.Spec.ShardCount = ptr.To(cr.Spec.HPA.GetMinReplicas())
+	if err := rclient.Patch(ctx, cr, patch); err != nil {
+		return fmt.Errorf("cannot set spec.shardCount for HPA: %w", err)
+	}
+	return nil
 }
 
 // Scheme implements interface.

@@ -3,7 +3,9 @@ package vmalertmanager
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmv1beta1 "github.com/VictoriaMetrics/operator/api/operator/v1beta1"
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/build"
@@ -2933,4 +2936,113 @@ event_recorder:
 `,
 		wantErr: "event_recorder.file_outputs[0].name requires alertmanager v0.35.0 or newer",
 	})
+}
+
+func TestCreateOrUpdateConfig_SecretReadError(t *testing.T) {
+	type opts struct {
+		// error returned for team-b secret
+		getErr error
+		// content of team-b secret
+		apiURL     string
+		wantErr    bool
+		wantRoutes []string
+	}
+	f := func(o opts) {
+		t.Helper()
+		ctx := context.TODO()
+		var getErr error
+		fns := k8stools.GetInterceptorsWithObjects(nil)
+		fns.Get = func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, getOpts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Secret); ok && key.Namespace == "team-b" && getErr != nil {
+				return getErr
+			}
+			return cl.Get(ctx, key, obj, getOpts...)
+		}
+		slackSecret := func(ns, apiURL string) *corev1.Secret {
+			return &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "slack", Namespace: ns},
+				Data:       map[string][]byte{"api_url": []byte(apiURL)},
+			}
+		}
+		amConfig := func(ns string) *vmv1beta1.VMAlertmanagerConfig {
+			return &vmv1beta1.VMAlertmanagerConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: "alerts", Namespace: ns},
+				Spec: vmv1beta1.VMAlertmanagerConfigSpec{
+					Route: &vmv1beta1.Route{Receiver: "slack"},
+					Receivers: []vmv1beta1.Receiver{{
+						Name: "slack",
+						SlackConfigs: []vmv1beta1.SlackConfig{{
+							Channel: "#alerts",
+							APIURL: &corev1.SecretKeySelector{
+								LocalObjectReference: corev1.LocalObjectReference{Name: "slack"},
+								Key:                  "api_url",
+							},
+						}},
+					}},
+				},
+			}
+		}
+		fclient := k8stools.GetTestClientWithObjectsAndInterceptors([]runtime.Object{
+			slackSecret("team-a", "https://slack.example.com/a"), amConfig("team-a"),
+			slackSecret("team-b", "https://slack.example.com/b"), amConfig("team-b"),
+		}, fns)
+		cr := &vmv1beta1.VMAlertmanager{
+			ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: "default"},
+			Spec:       vmv1beta1.VMAlertmanagerSpec{SelectAllByDefault: true},
+		}
+		getConfig := func() string {
+			t.Helper()
+			var s corev1.Secret
+			assert.NoError(t, fclient.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: cr.ConfigSecretName()}, &s))
+			data, err := build.GunzipConfig(s.Data[alertmanagerSecretConfigKeyGz])
+			assert.NoError(t, err)
+			return string(data)
+		}
+
+		assert.NoError(t, CreateOrUpdateConfig(ctx, fclient, cr, nil))
+		initial := getConfig()
+		assert.Contains(t, initial, "receiver: team-a-alerts-slack")
+		assert.Contains(t, initial, "receiver: team-b-alerts-slack")
+
+		// change team-a secret, so the config must be rebuilt
+		assert.NoError(t, fclient.Update(ctx, slackSecret("team-a", "https://slack.example.com/a-new")))
+		if o.apiURL != "" {
+			assert.NoError(t, fclient.Update(ctx, slackSecret("team-b", o.apiURL)))
+		}
+		getErr = o.getErr
+		err := CreateOrUpdateConfig(ctx, fclient, cr, nil)
+		if o.wantErr {
+			assert.ErrorIs(t, err, o.getErr)
+			assert.Equal(t, initial, getConfig())
+
+			// config is updated as soon as the secret is available
+			getErr = nil
+			assert.NoError(t, CreateOrUpdateConfig(ctx, fclient, cr, nil))
+		} else {
+			assert.NoError(t, err)
+		}
+		got := getConfig()
+		assert.Contains(t, got, "https://slack.example.com/a-new")
+		for _, ns := range []string{"team-a", "team-b"} {
+			route := fmt.Sprintf("receiver: %s-alerts-slack", ns)
+			if slices.Contains(o.wantRoutes, ns) {
+				assert.Contains(t, got, route)
+			} else {
+				assert.NotContains(t, got, route)
+			}
+		}
+	}
+
+	bothTeams := []string{"team-a", "team-b"}
+
+	// config must be kept if the secret cannot be read
+	f(opts{getErr: k8serrors.NewForbidden(corev1.Resource("secrets"), "slack", nil), wantErr: true, wantRoutes: bothTeams})
+	f(opts{getErr: k8serrors.NewInternalError(fmt.Errorf("etcd is not available")), wantErr: true, wantRoutes: bothTeams})
+	f(opts{getErr: context.DeadlineExceeded, wantErr: true, wantRoutes: bothTeams})
+
+	// missing secret, only the object with the broken reference is skipped
+	f(opts{getErr: k8serrors.NewNotFound(corev1.Resource("secrets"), "slack"), wantRoutes: []string{"team-a"}})
+
+	// incorrect secret content, only the object with the broken reference is skipped
+	f(opts{apiURL: "not-a-url", wantRoutes: []string{"team-a"}})
 }

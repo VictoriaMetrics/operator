@@ -205,7 +205,7 @@ func TestSelectRules(t *testing.T) {
 	f(opts{
 		cr: &vmv1beta1.VMAlert{
 			ObjectMeta: metav1.ObjectMeta{Name: "test-vm-alert", Namespace: "monitor"},
-			Spec:       vmv1beta1.VMAlertSpec{SelectAllByDefault: true},
+			Spec:       vmv1beta1.VMAlertSpec{SelectAllByDefault: true, RemoteWrite: &vmv1beta1.VMAlertRemoteWriteSpec{URL: "http://vmsingle:8428"}},
 		},
 		hasNotifiers: false,
 		predefinedObjects: []runtime.Object{
@@ -243,6 +243,123 @@ func TestSelectRules(t *testing.T) {
 			},
 		},
 		want: nil,
+	})
+
+	// no remote write: recording rules are dropped, alerting rules of all VMRules are kept
+	f(opts{
+		cr: &vmv1beta1.VMAlert{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-vm-alert", Namespace: "monitor"},
+			Spec:       vmv1beta1.VMAlertSpec{SelectAllByDefault: true},
+		},
+		hasNotifiers: true,
+		predefinedObjects: []runtime.Object{
+			&vmv1beta1.VMRule{
+				ObjectMeta: metav1.ObjectMeta{Name: "alerting", Namespace: "team-a"},
+				Spec: vmv1beta1.VMRuleSpec{Groups: []vmv1beta1.RuleGroup{{
+					Name:  "alerting",
+					Rules: []vmv1beta1.Rule{{Alert: "JobDown", Expr: "up == 0"}},
+				}}},
+			},
+			&vmv1beta1.VMRule{
+				ObjectMeta: metav1.ObjectMeta{Name: "mixed", Namespace: "team-b"},
+				Spec: vmv1beta1.VMRuleSpec{Groups: []vmv1beta1.RuleGroup{
+					{
+						Name: "mixed",
+						Rules: []vmv1beta1.Rule{
+							{Record: "job:total", Expr: "vector(1)"},
+							{Alert: "JobDown", Expr: "up == 0"},
+						},
+					},
+					{
+						Name:  "recording",
+						Rules: []vmv1beta1.Rule{{Record: "job:total", Expr: "vector(1)"}},
+					},
+				}},
+			},
+		},
+		want: []vmv1beta1.RuleGroup{
+			{Name: "alerting", Rules: []vmv1beta1.Rule{{Alert: "JobDown", Expr: "up == 0"}}},
+			{Name: "mixed", Rules: []vmv1beta1.Rule{{Alert: "JobDown", Expr: "up == 0"}}},
+		},
+	})
+
+	// neither notifiers nor remote write: all rules are dropped
+	f(opts{
+		cr: &vmv1beta1.VMAlert{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-vm-alert", Namespace: "monitor"},
+			Spec:       vmv1beta1.VMAlertSpec{SelectAllByDefault: true},
+		},
+		hasNotifiers: false,
+		predefinedObjects: []runtime.Object{
+			&vmv1beta1.VMRule{
+				ObjectMeta: metav1.ObjectMeta{Name: "alerting", Namespace: "team-a"},
+				Spec: vmv1beta1.VMRuleSpec{Groups: []vmv1beta1.RuleGroup{{
+					Name:  "alerting",
+					Rules: []vmv1beta1.Rule{{Alert: "JobDown", Expr: "up == 0"}},
+				}}},
+			},
+			&vmv1beta1.VMRule{
+				ObjectMeta: metav1.ObjectMeta{Name: "mixed", Namespace: "team-b"},
+				Spec: vmv1beta1.VMRuleSpec{Groups: []vmv1beta1.RuleGroup{
+					{
+						Name: "mixed",
+						Rules: []vmv1beta1.Rule{
+							{Record: "job:total", Expr: "vector(1)"},
+							{Alert: "JobDown", Expr: "up == 0"},
+						},
+					},
+					{
+						Name:  "recording",
+						Rules: []vmv1beta1.Rule{{Record: "job:total", Expr: "vector(1)"}},
+					},
+				}},
+			},
+		},
+		want: nil,
+	})
+
+	// remote write url at extraArgs: recording rules are kept
+	f(opts{
+		cr: &vmv1beta1.VMAlert{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-vm-alert", Namespace: "monitor"},
+			Spec: vmv1beta1.VMAlertSpec{SelectAllByDefault: true, CommonAppsParams: vmv1beta1.CommonAppsParams{
+				ExtraArgs: map[string]string{"remoteWrite.url": "http://vmsingle:8428"},
+			}},
+		},
+		hasNotifiers: true,
+		predefinedObjects: []runtime.Object{
+			&vmv1beta1.VMRule{
+				ObjectMeta: metav1.ObjectMeta{Name: "alerting", Namespace: "team-a"},
+				Spec: vmv1beta1.VMRuleSpec{Groups: []vmv1beta1.RuleGroup{{
+					Name:  "alerting",
+					Rules: []vmv1beta1.Rule{{Alert: "JobDown", Expr: "up == 0"}},
+				}}},
+			},
+			&vmv1beta1.VMRule{
+				ObjectMeta: metav1.ObjectMeta{Name: "mixed", Namespace: "team-b"},
+				Spec: vmv1beta1.VMRuleSpec{Groups: []vmv1beta1.RuleGroup{
+					{
+						Name: "mixed",
+						Rules: []vmv1beta1.Rule{
+							{Record: "job:total", Expr: "vector(1)"},
+							{Alert: "JobDown", Expr: "up == 0"},
+						},
+					},
+					{
+						Name:  "recording",
+						Rules: []vmv1beta1.Rule{{Record: "job:total", Expr: "vector(1)"}},
+					},
+				}},
+			},
+		},
+		want: []vmv1beta1.RuleGroup{
+			{Name: "alerting", Rules: []vmv1beta1.Rule{{Alert: "JobDown", Expr: "up == 0"}}},
+			{Name: "mixed", Rules: []vmv1beta1.Rule{
+				{Record: "job:total", Expr: "vector(1)"},
+				{Alert: "JobDown", Expr: "up == 0"},
+			}},
+			{Name: "recording", Rules: []vmv1beta1.Rule{{Record: "job:total", Expr: "vector(1)"}}},
+		},
 	})
 }
 
@@ -282,7 +399,7 @@ func TestCreateOrUpdateRuleConfigMaps(t *testing.T) {
 	f(opts{
 		cr: &vmv1beta1.VMAlert{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "base-vmalert"},
-			Spec:       vmv1beta1.VMAlertSpec{SelectAllByDefault: true},
+			Spec:       vmv1beta1.VMAlertSpec{SelectAllByDefault: true, RemoteWrite: &vmv1beta1.VMAlertRemoteWriteSpec{URL: "http://vmsingle:8428"}},
 		},
 		want: []string{"vm-base-vmalert-rulefiles-0"},
 		predefinedObjects: []runtime.Object{
@@ -394,7 +511,7 @@ func TestRuleRebalance(t *testing.T) {
 	ns := "default"
 	cr := &vmv1beta1.VMAlert{
 		ObjectMeta: metav1.ObjectMeta{Name: "recording", Namespace: ns},
-		Spec:       vmv1beta1.VMAlertSpec{SelectAllByDefault: true},
+		Spec:       vmv1beta1.VMAlertSpec{SelectAllByDefault: true, RemoteWrite: &vmv1beta1.VMAlertRemoteWriteSpec{URL: "http://vmsingle:8428"}},
 	}
 
 	ruleB := mkRule(ns, "rule-b", "job:b:total")

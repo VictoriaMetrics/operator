@@ -19,6 +19,8 @@ aliases:
 
 **Update note 3**: [vmagent](https://docs.victoriametrics.com/operator/resources/vmagent/): `VMAgent` resources with `spec.hpa` and `spec.shardCount` unset or `0` are rolled out once during this upgrade, unless `spec.hpa.minReplicas` is `0`. The operator sets `spec.shardCount` to `spec.hpa.minReplicas`, so their workloads are recreated as shards, for example `vmagent-<name>` is replaced by `vmagent-<name>-0`. With `spec.statefulMode`, the new pods start with an empty persistent queue, and unsent data stays in the PVCs of the old StatefulSet. See [#2922](https://github.com/VictoriaMetrics/operator/issues/2922).
 
+* SECURITY: [vmalertmanager](https://docs.victoriametrics.com/operator/resources/vmalertmanager/): restrict the config-reloader Role to the generated configuration Secret. Previously, it allowed reading every Secret in the namespace. See [#2874](https://github.com/VictoriaMetrics/operator/issues/2874).
+
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default versions for VM apps to [v1.159.0](https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.159.0).
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default versions for VL apps to [v1.56.0](https://github.com/VictoriaMetrics/VictoriaLogs/releases/tag/v1.56.0).
 * Dependency: [vmoperator](https://docs.victoriametrics.com/operator/): Updated default version for VMAnomaly to [v1.34.1](https://docs.victoriametrics.com/anomaly-detection/changelog/#v1341).

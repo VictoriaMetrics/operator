@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -96,6 +97,11 @@ func TestCreateOrUpdateAlertManager(t *testing.T) {
 				"managed-by":                  "vm-operator",
 				"main":                        "system",
 			})
+			var role rbacv1.Role
+			assert.NoError(t, rclient.Get(ctx, client.ObjectKeyFromObject(&set), &role))
+			if assert.Len(t, role.Rules, 1) {
+				assert.Equal(t, []string{cr.ConfigSecretName()}, role.Rules[0].ResourceNames)
+			}
 			var svc corev1.Service
 			assert.NoError(t, rclient.Get(ctx, types.NamespacedName{Namespace: cr.Namespace, Name: cr.PrefixedName()}, &svc))
 			assert.Equal(t, map[string]string{

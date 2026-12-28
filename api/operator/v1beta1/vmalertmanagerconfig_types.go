@@ -43,17 +43,20 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 )
 
-// VMAlertmanagerConfigSpec defines configuration for VMAlertmanagerConfig
-// it must reference only locally defined objects
+// VMAlertmanagerConfigSpec defines routes and receivers for the alerts of one namespace.
+// Routes can use only the receivers and time intervals defined in the same object.
 type VMAlertmanagerConfigSpec struct {
-	// Route definition for alertmanager, may include nested routes.
+	// Route defines which alerts to handle and where to send them, may include nested routes.
+	// By default it matches only alerts with the namespace label equal to the namespace of this object.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/#which-alerts-it-receives
 	// +optional
 	Route *Route `json:"route"`
 	// Receivers defines alert receivers
 	// +optional
 	Receivers []Receiver `json:"receivers"`
-	// InhibitRules will only apply for alerts matching
-	// the resource's namespace.
+	// InhibitRules define which alerts to mute while other alerts are firing.
+	// By default they apply only to alerts with the namespace label equal to the namespace of this object.
+	// See https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/#which-alerts-it-receives
 	// +optional
 	InhibitRules []InhibitRule `json:"inhibit_rules,omitempty" yaml:"inhibit_rules,omitempty"`
 	// TimeIntervals defines named interval for active/mute notifications interval

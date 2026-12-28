@@ -26092,13 +26092,14 @@ spec:
             type: object
           spec:
             description: |-
-              VMAlertmanagerConfigSpec defines configuration for VMAlertmanagerConfig
-              it must reference only locally defined objects
+              VMAlertmanagerConfigSpec defines routes and receivers for the alerts of one namespace.
+              Routes can use only the receivers and time intervals defined in the same object.
             properties:
               inhibit_rules:
                 description: |-
-                  InhibitRules will only apply for alerts matching
-                  the resource's namespace.
+                  InhibitRules define which alerts to mute while other alerts are firing.
+                  By default they apply only to alerts with the namespace label equal to the namespace of this object.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/#which-alerts-it-receives
                 items:
                   description: |-
                     InhibitRule defines an inhibition rule that allows to mute alerts when other
@@ -30977,8 +30978,10 @@ spec:
                   type: object
                 type: array
               route:
-                description: Route definition for alertmanager, may include nested
-                  routes.
+                description: |-
+                  Route defines which alerts to handle and where to send them, may include nested routes.
+                  By default it matches only alerts with the namespace label equal to the namespace of this object.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanagerconfig/#which-alerts-it-receives
                 properties:
                   active_time_intervals:
                     description: |-
@@ -31759,12 +31762,9 @@ spec:
                   type: string
                 type: array
               configNamespaceSelector:
-                description: |2-
-                   ConfigNamespaceSelector defines namespace selector for VMAlertmanagerConfig.
-                  Works in combination with Selector.
-                  NamespaceSelector nil - only objects at VMAlertmanager namespace.
-                  Selector nil - only objects at NamespaceSelector namespaces.
-                  If both nil - behaviour controlled by selectAllByDefault
+                description: |-
+                  ConfigNamespaceSelector selects namespaces to search for VMAlertmanagerConfigs by namespace labels.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#selection-rules
                 properties:
                   matchExpressions:
                     description: matchExpressions is a list of label selector requirements.
@@ -31811,9 +31811,8 @@ spec:
                 x-kubernetes-map-type: atomic
               configRawYaml:
                 description: |-
-                  ConfigRawYaml - raw configuration for alertmanager,
-                  it helps it to start without secret.
-                  priority -> hardcoded ConfigRaw -> ConfigRaw, provided by user -> ConfigSecret.
+                  ConfigRawYaml is the inline base Alertmanager configuration. It is ignored if configSecret is set.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#configuration-precedence
                 type: string
               configReloadAuthKeySecret:
                 description: |-
@@ -31918,20 +31917,15 @@ spec:
                 type: object
               configSecret:
                 description: |-
-                  ConfigSecret is the name of a Kubernetes Secret in the same namespace as the
-                  VMAlertmanager object, which contains configuration for this VMAlertmanager,
-                  configuration must be inside secret key: alertmanager.yaml.
-                  It must be created by user.
-                  instance. Defaults to 'vmalertmanager-<alertmanager-name>'
-                  The secret is mounted into /etc/alertmanager/config.
+                  ConfigSecret is the name of a user-created Secret in the VMAlertmanager namespace
+                  with the base Alertmanager configuration under the alertmanager.yaml key. It takes precedence over configRawYaml.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#configuration-from-a-secret
                 type: string
               configSelector:
                 description: |-
-                  ConfigSelector defines selector for VMAlertmanagerConfig, result config will be merged with with Raw or Secret config.
-                  Works in combination with NamespaceSelector.
-                  NamespaceSelector nil - only objects at VMAlertmanager namespace.
-                  Selector nil - only objects at NamespaceSelector namespaces.
-                  If both nil - behaviour controlled by selectAllByDefault
+                  ConfigSelector selects VMAlertmanagerConfigs by labels.
+                  Without configNamespaceSelector, only the VMAlertmanager namespace is searched.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#selection-rules
                 properties:
                   matchExpressions:
                     description: matchExpressions is a list of label selector requirements.
@@ -31998,12 +31992,15 @@ spec:
                 type: boolean
               disableNamespaceMatcher:
                 description: |-
-                  DisableNamespaceMatcher disables adding top route label matcher "namespace = <VMAlertmanagerConfig.namespace>" for VMAlertmanagerConfig
-                  It may be useful if alert doesn't have namespace label for some reason
+                  DisableNamespaceMatcher disables the matcher `namespace = "<VMAlertmanagerConfig namespace>"`,
+                  which is added to the top route and inhibition rules of each VMAlertmanagerConfig.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#limiting-what-the-selected-resources-can-match
                 type: boolean
               disableRouteContinueEnforce:
-                description: DisableRouteContinueEnforce cancel the behavior for VMAlertmanagerConfig
-                  that always enforce first-level route continue to true
+                description: |-
+                  DisableRouteContinueEnforce keeps the continue value from the top route of each VMAlertmanagerConfig.
+                  By default it is always set to true.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#limiting-what-the-selected-resources-can-match
                 type: boolean
               disableSelfServiceScrape:
                 description: |-
@@ -32029,15 +32026,14 @@ spec:
                 type: boolean
               enforcedNamespaceLabel:
                 description: |-
-                  EnforcedNamespaceLabel defines the namespace label key for top route matcher for VMAlertmanagerConfig
-                  Default is "namespace"
+                  EnforcedNamespaceLabel is the label name for the namespace matcher at the top route of each VMAlertmanagerConfig.
+                  Default is "namespace".
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#limiting-what-the-selected-resources-can-match
                 type: string
               enforcedTopRouteMatchers:
                 description: |-
-                  EnforcedTopRouteMatchers defines label matchers to be added for the top route
-                  of VMAlertmanagerConfig
-                  It allows to make some set of labels required for alerts.
-                  https://prometheus.io/docs/alerting/latest/configuration/#matcher
+                  EnforcedTopRouteMatchers are label matchers added to the top route of each VMAlertmanagerConfig.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#limiting-what-the-selected-resources-can-match
                 items:
                   type: string
                 type: array
@@ -33981,10 +33977,9 @@ spec:
                 x-kubernetes-preserve-unknown-fields: true
               selectAllByDefault:
                 description: |-
-                  SelectAllByDefault changes default behavior for empty CRD selectors, such ConfigSelector.
-                  with selectAllByDefault: true and undefined ConfigSelector and ConfigNamespaceSelector
-                  Operator selects all exist alertManagerConfigs
-                  with selectAllByDefault: false - selects nothing
+                  SelectAllByDefault selects all VMAlertmanagerConfigs when both configSelector and configNamespaceSelector are unset.
+                  By default nothing is selected in this case.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#selection-rules
                 type: boolean
               serviceAccountName:
                 description: ServiceAccountName is the name of the ServiceAccount
@@ -34578,9 +34573,9 @@ spec:
                 type: object
               templates:
                 description: |-
-                  Templates is a list of ConfigMap key references for ConfigMaps in the same namespace as the VMAlertmanager
-                  object, which shall be mounted into the VMAlertmanager Pods.
-                  The Templates are mounted into /etc/vm/templates/<configmap-name>/<configmap-key>.
+                  Templates is a list of ConfigMap keys with notification templates from the VMAlertmanager namespace.
+                  They are mounted into `/etc/vm/templates/<configmap-name>/<configmap-key>` and added to the configuration.
+                  See https://docs.victoriametrics.com/operator/resources/vmalertmanager/#notification-templates-and-extra-files
                 items:
                   description: ConfigMapKeyReference refers to a key in a ConfigMap.
                   properties:

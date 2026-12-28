@@ -131,6 +131,13 @@ func (co *ChildObjects[T]) ForEachCollectSkipNotFound(validate func(s T) error) 
 	return co.forEachCollectSkipOn(validate, IsNotFound)
 }
 
+// ForEachCollectSkipInvalidUnlessFetchFailed iterates over all valid objects applying validate to each of them
+// object is added to broken slice of validation failed. If secret or configmap cannot be fetched from Kubernetes API,
+// it breaks a loop and returns an error, because it's unknown if the object is valid
+func (co *ChildObjects[T]) ForEachCollectSkipInvalidUnlessFetchFailed(validate func(s T) error) error {
+	return co.forEachCollectSkipOn(validate, func(err error) bool { return !IsFetchError(err) })
+}
+
 func (co *ChildObjects[T]) setErrorStatus(v T, err error) {
 	st := v.GetStatusMetadata()
 	st.CurrentSyncError = err.Error()

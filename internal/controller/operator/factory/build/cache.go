@@ -470,7 +470,7 @@ func (ac *AssetsCache) LoadSecret(ns, name string) (*corev1.Secret, error) {
 			if k8serrors.IsNotFound(err) {
 				ac.secrets[key] = nil
 			}
-			return nil, fmt.Errorf("unable to fetch secret=%q, ns=%q: %w", name, ns, err)
+			return nil, newFetchError("secret", name, ns, err)
 		}
 	}
 	if s == nil {
@@ -521,7 +521,7 @@ func (ac *AssetsCache) LoadKeyFromConfigMap(ns string, cs *corev1.ConfigMapKeySe
 			if k8serrors.IsNotFound(err) {
 				ac.configMaps[key] = nil
 			}
-			return "", fmt.Errorf("unable to fetch configmap=%q, ns=%q: %w", cs.Name, ns, err)
+			return "", newFetchError("configmap", cs.Name, ns, err)
 		}
 	}
 	if cm == nil {
@@ -550,7 +550,7 @@ func (ac *AssetsCache) LoadKeyFromSecret(ns string, ss *corev1.SecretKeySelector
 			if k8serrors.IsNotFound(err) {
 				ac.secrets[key] = nil
 			}
-			return "", fmt.Errorf("unable to fetch secret=%q, ns=%q: %w", ss.Name, ns, err)
+			return "", newFetchError("secret", ss.Name, ns, err)
 		}
 	}
 	if s == nil {
@@ -598,6 +598,37 @@ func newKeyNotFoundError(object, key string) *KeyNotFoundError {
 		object: object,
 		key:    key,
 	}
+}
+
+// fetchError represents a failed secret or configmap request to the Kubernetes API.
+// Unlike a missing object, it says nothing about correctness of the reference.
+type fetchError struct {
+	err error
+}
+
+func newFetchError(kind, name, ns string, err error) error {
+	err = fmt.Errorf("unable to fetch %s=%q, ns=%q: %w", kind, name, ns, err)
+	if IsNotFound(err) {
+		return err
+	}
+	return &fetchError{err: err}
+}
+
+// Error implements errors.Error interface
+func (fe *fetchError) Error() string {
+	return fe.err.Error()
+}
+
+// Unwrap returns the underlying error
+func (fe *fetchError) Unwrap() error {
+	return fe.err
+}
+
+// IsFetchError checks if secret or configmap wasn't loaded because of a failed Kubernetes API request.
+// It returns false if the object or its key doesn't exist.
+func IsFetchError(err error) bool {
+	var e *fetchError
+	return errors.As(err, &e)
 }
 
 // KeyNotFoundError represents an error if expected key

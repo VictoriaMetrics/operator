@@ -2,6 +2,7 @@ package vmauth
 
 import (
 	"context"
+	"fmt"
 	"math/rand"
 	"strings"
 	"testing"
@@ -10,10 +11,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"gopkg.in/yaml.v2"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmv1 "github.com/VictoriaMetrics/operator/api/operator/v1"
 	vmv1beta1 "github.com/VictoriaMetrics/operator/api/operator/v1beta1"
@@ -4271,4 +4274,63 @@ func TestCreateVMUserSecrets_AlreadyExists(t *testing.T) {
 
 	f("concurrently created Secret has the same credentials", "stored", false)
 	f("concurrently created Secret has another generated password", "generated", true)
+}
+
+func TestBuildConfig_TLSSecretReadError(t *testing.T) {
+	f := func(getErr error, wantErr bool, want string) {
+		t.Helper()
+		ctx := context.TODO()
+		fns := k8stools.GetInterceptorsWithObjects(nil)
+		fns.Get = func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, getOpts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Secret); ok && key.Name == "backend-tls" {
+				return getErr
+			}
+			return cl.Get(ctx, key, obj, getOpts...)
+		}
+		user := func(name string) *vmv1beta1.VMUser {
+			return &vmv1beta1.VMUser{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+				Spec: vmv1beta1.VMUserSpec{
+					BearerToken: ptr.To(name + "-token"),
+					TargetRefs: []vmv1beta1.TargetRef{{
+						Static: &vmv1beta1.StaticRef{URL: "https://backend"},
+						Paths:  []string{"/"},
+					}},
+				},
+			}
+		}
+		withTLS := user("with-tls")
+		withTLS.Spec.TLSConfig = &vmv1beta1.TLSConfig{
+			CA: vmv1beta1.SecretOrConfigMap{
+				Secret: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: "backend-tls"},
+					Key:                  "ca.crt",
+				},
+			},
+		}
+		testClient := k8stools.GetTestClientWithObjectsAndInterceptors([]runtime.Object{user("no-tls"), withTLS}, fns)
+		cr := &vmv1beta1.VMAuth{
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+			Spec:       vmv1beta1.VMAuthSpec{SelectAllByDefault: true},
+		}
+		pos, err := selectUsers(ctx, testClient, cr)
+		assert.NoError(t, err)
+		got, err := pos.buildConfig(ctx, testClient, cr, getAssetsCache(ctx, testClient, cr))
+		if wantErr {
+			assert.ErrorIs(t, err, getErr)
+		} else {
+			assert.NoError(t, err)
+		}
+		assert.Equal(t, want, string(got))
+	}
+
+	// secret cannot be read, users must not be dropped from the config
+	f(k8serrors.NewInternalError(fmt.Errorf("etcd is not available")), true, "")
+
+	// missing secret, only the user with the broken reference is skipped
+	f(k8serrors.NewNotFound(corev1.Resource("secrets"), "backend-tls"), false, `users:
+- url_prefix:
+  - https://backend
+  bearer_token: no-tls-token
+`)
 }

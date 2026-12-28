@@ -2,12 +2,15 @@ package build
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/VictoriaMetrics/operator/internal/controller/operator/factory/k8stools"
 )
@@ -139,4 +142,39 @@ func Test_LoadKeyFromConfigMap(t *testing.T) {
 		},
 		want: "secret-data",
 	})
+}
+
+func TestIsFetchError(t *testing.T) {
+	f := func(getErr error, wantFetchError, wantNotFound bool) {
+		t.Helper()
+		fns := k8stools.GetInterceptorsWithObjects(nil)
+		fns.Get = func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+			return getErr
+		}
+		ac := NewAssetsCache(context.TODO(), k8stools.GetTestClientWithObjectsAndInterceptors(nil, fns), nil)
+		check := func(err error) {
+			t.Helper()
+			err = fmt.Errorf("wrapped: %w", err)
+			assert.ErrorIs(t, err, getErr)
+			assert.Equal(t, wantFetchError, IsFetchError(err))
+			assert.Equal(t, wantNotFound, IsNotFound(err))
+		}
+		ref := corev1.LocalObjectReference{Name: "test"}
+		_, err := ac.LoadSecret("default", ref.Name)
+		check(err)
+
+		ac = NewAssetsCache(context.TODO(), k8stools.GetTestClientWithObjectsAndInterceptors(nil, fns), nil)
+		_, err = ac.LoadKeyFromSecret("default", &corev1.SecretKeySelector{LocalObjectReference: ref, Key: "key"})
+		check(err)
+		_, err = ac.LoadKeyFromConfigMap("default", &corev1.ConfigMapKeySelector{LocalObjectReference: ref, Key: "key"})
+		check(err)
+	}
+
+	f(k8serrors.NewNotFound(corev1.Resource("secrets"), "test"), false, true)
+	f(k8serrors.NewForbidden(corev1.Resource("secrets"), "test", nil), true, false)
+	f(k8serrors.NewInternalError(fmt.Errorf("etcd is not available")), true, false)
+	f(context.Canceled, true, false)
+
+	// missing key
+	assert.False(t, IsFetchError(newKeyNotFoundError("secret/default/test", "key")))
 }

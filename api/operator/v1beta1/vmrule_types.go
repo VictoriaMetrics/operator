@@ -66,7 +66,7 @@ type RuleGroup struct {
 	// Tenant id for group, can be used only with enterprise version of vmalert.
 	// See more details [here](https://docs.victoriametrics.com/victoriametrics/vmalert/#multitenancy).
 	// +optional
-	Tenant string `json:"tenant,omitempty" yaml:"tenant,omitempty"`
+	Tenant *IntOrString `json:"tenant,omitempty" yaml:"tenant,omitempty"`
 	// Params optional HTTP URL parameters added to each rule request
 	// +optional
 	Params url.Values `json:"params,omitempty" yaml:"params,omitempty"`
@@ -180,11 +180,11 @@ func (cr *VMRule) Validate() error {
 		group := cr.Spec.Groups[i].DeepCopy()
 		// remove tenant from copy, it's needed to properly validate it with vmalert lib
 		// since tenant is only supported at enterprise code
-		if group.Tenant != "" {
-			if err := validateRuleGroupTenantID(group.Tenant); err != nil {
+		if !group.Tenant.IsZero() {
+			if err := validateRuleGroupTenantID(group.Tenant.String()); err != nil {
 				return fmt.Errorf("at idx=%d bad tenant=%q: %w", i, group.Tenant, err)
 			}
-			group.Tenant = ""
+			group.Tenant = nil
 		}
 		errContext := fmt.Sprintf("VMRule: %s/%s group: %s", cr.Namespace, cr.Name, group.Name)
 		if uniqNames.Has(group.Name) {

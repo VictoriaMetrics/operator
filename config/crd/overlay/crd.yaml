@@ -7906,7 +7906,10 @@ spec:
                       This means that the total disk space usage may exceed the -retention.maxDiskSpaceUsageBytes,
                       if the size of the last two days of data exceeds the -retention.maxDiskSpaceUsageBytes.
                       https://docs.victoriametrics.com/victorialogs/#retention-by-disk-space-usage
-                    type: string
+                    x-kubernetes-int-or-string: true
+                    x-kubernetes-validations:
+                    - message: must not be negative
+                      rule: type(self) == string || self >= 0
                   retentionPeriod:
                     description: |-
                       RetentionPeriod for the stored logs
@@ -17978,7 +17981,10 @@ spec:
                   This means that the total disk space usage may exceed the -retention.maxDiskSpaceUsageBytes,
                   if the size of the last two days of data exceeds the -retention.maxDiskSpaceUsageBytes.
                   https://docs.victoriametrics.com/victorialogs/#retention-by-disk-space-usage
-                type: string
+                x-kubernetes-int-or-string: true
+                x-kubernetes-validations:
+                - message: must not be negative
+                  rule: type(self) == string || self >= 0
               retentionPeriod:
                 description: |-
                   RetentionPeriod for the stored logs
@@ -68747,10 +68753,13 @@ spec:
                         type: object
                       type: array
                     tenant:
+                      anyOf:
+                      - type: integer
+                      - type: string
                       description: |-
                         Tenant id for group, can be used only with enterprise version of vmalert.
                         See more details [here](https://docs.victoriametrics.com/victoriametrics/vmalert/#multitenancy).
-                      type: string
+                      x-kubernetes-int-or-string: true
                     type:
                       description: |-
                         Type defines datasource type for vmalert
@@ -98271,7 +98280,10 @@ spec:
                       This means that the total disk space usage may exceed the -retention.maxDiskSpaceUsageBytes,
                       if the size of the last two days of data exceeds the -retention.maxDiskSpaceUsageBytes.
                       https://docs.victoriametrics.com/victoriatraces/#configure-victoriatraces
-                    type: string
+                    x-kubernetes-int-or-string: true
+                    x-kubernetes-validations:
+                    - message: must not be negative
+                      rule: type(self) == string || self >= 0
                   retentionPeriod:
                     description: |-
                       RetentionPeriod for the stored traces
@@ -99937,7 +99949,10 @@ spec:
                   This means that the total disk space usage may exceed the -retention.maxDiskSpaceUsageBytes,
                   if the size of the last two days of data exceeds the -retention.maxDiskSpaceUsageBytes.
                   https://docs.victoriametrics.com/victoriatraces/#configure-victoriatraces
-                type: string
+                x-kubernetes-int-or-string: true
+                x-kubernetes-validations:
+                - message: must not be negative
+                  rule: type(self) == string || self >= 0
               retentionPeriod:
                 description: |-
                   RetentionPeriod for the stored traces

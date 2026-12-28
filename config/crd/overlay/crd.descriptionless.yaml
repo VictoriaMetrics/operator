@@ -3959,7 +3959,10 @@ spec:
                         type: object
                     type: object
                   retentionMaxDiskSpaceUsageBytes:
-                    type: string
+                    x-kubernetes-int-or-string: true
+                    x-kubernetes-validations:
+                    - message: must not be negative
+                      rule: type(self) == string || self >= 0
                   retentionPeriod:
                     pattern: ^[0-9]+(h|d|w|y|M)?$
                     type: string
@@ -8857,7 +8860,10 @@ spec:
                     type: object
                 type: object
               retentionMaxDiskSpaceUsageBytes:
-                type: string
+                x-kubernetes-int-or-string: true
+                x-kubernetes-validations:
+                - message: must not be negative
+                  rule: type(self) == string || self >= 0
               retentionPeriod:
                 pattern: ^[0-9]+(h|d|w|y|M)?$
                 type: string
@@ -34618,7 +34624,10 @@ spec:
                         type: object
                       type: array
                     tenant:
-                      type: string
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      x-kubernetes-int-or-string: true
                     type:
                       type: string
                   required:
@@ -50210,7 +50219,10 @@ spec:
                         type: object
                     type: object
                   retentionMaxDiskSpaceUsageBytes:
-                    type: string
+                    x-kubernetes-int-or-string: true
+                    x-kubernetes-validations:
+                    - message: must not be negative
+                      rule: type(self) == string || self >= 0
                   retentionPeriod:
                     pattern: ^[0-9]+(h|d|w|y|M)?$
                     type: string
@@ -51066,7 +51078,10 @@ spec:
                     type: object
                 type: object
               retentionMaxDiskSpaceUsageBytes:
-                type: string
+                x-kubernetes-int-or-string: true
+                x-kubernetes-validations:
+                - message: must not be negative
+                  rule: type(self) == string || self >= 0
               retentionPeriod:
                 pattern: ^[0-9]+(h|d|w|y|M)?$
                 type: string

@@ -222,6 +222,55 @@ spec:
 	})
 }
 
+func TestVMRuleTenant(t *testing.T) {
+	parse := func(tenant string) VMRule {
+		t.Helper()
+		var vmr VMRule
+		src := `{"spec":{"groups":[{"name":"group",` + tenant + `"rules":[{"alert":"test","expr":"vector(1)"}]}]}}`
+		require.NoError(t, json.Unmarshal([]byte(src), &vmr))
+		return vmr
+	}
+	// want is the tenant line at the rules file generated for vmalert
+	f := func(tenant, want string) {
+		t.Helper()
+		vmr := parse(tenant)
+		assert.Empty(t, vmr.Status.ParsingSpecError)
+		assert.NoError(t, vmr.Validate())
+		got, err := yaml.Marshal(vmr.Spec.Groups)
+		assert.NoError(t, err)
+		assert.Equal(t, `- name: group
+  rules:
+  - alert: test
+    expr: vector(1)
+`+want, string(got))
+	}
+	fErr := func(tenant string) {
+		t.Helper()
+		vmr := parse(tenant)
+		assert.NotEmpty(t, vmr.Status.ParsingSpecError)
+		// the rule must not be used with the tenant 0 instead of the unsupported one
+		assert.ErrorContains(t, vmr.Validate(), "bad tenant")
+	}
+
+	// integer
+	f(`"tenant":0,`, "  tenant: \"0\"\n")
+	f(`"tenant":15,`, "  tenant: \"15\"\n")
+
+	// string
+	f(`"tenant":"0",`, "  tenant: \"0\"\n")
+	f(`"tenant":"15:13",`, "  tenant: \"15:13\"\n")
+
+	// tenant isn't set
+	f(``, "")
+	f(`"tenant":null,`, "")
+	f(`"tenant":"",`, "")
+
+	// unsupported values
+	fErr(`"tenant":true,`)
+	fErr(`"tenant":1.5,`)
+	fErr(`"tenant":2147483648,`)
+}
+
 func TestVMRuleRulesRoundTripAndValidate(t *testing.T) {
 	src := VMRule{
 		TypeMeta: metav1.TypeMeta{

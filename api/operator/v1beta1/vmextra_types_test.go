@@ -128,6 +128,41 @@ func TestStringOrArrayUnMarshal(t *testing.T) {
 
 }
 
+func TestIntOrStringMarshal(t *testing.T) {
+	f := func(src, wantJSON, wantYAML string) {
+		t.Helper()
+		var v IntOrString
+		assert.NoError(t, json.Unmarshal([]byte(src), &v))
+		got, err := json.Marshal(v)
+		assert.NoError(t, err)
+		assert.Equal(t, wantJSON, string(got))
+		got, err = yaml.Marshal(v)
+		assert.NoError(t, err)
+		assert.Equal(t, wantYAML, string(got))
+	}
+
+	// integer is kept at JSON and becomes a string at YAML
+	f(`0`, `0`, "\"0\"\n")
+	f(`15`, `15`, "\"15\"\n")
+
+	// string
+	f(`"0"`, `"0"`, "\"0\"\n")
+	f(`"15:13"`, `"15:13"`, "\"15:13\"\n")
+}
+
+func TestIntOrStringUnmarshalYAML(t *testing.T) {
+	f := func(src, want string) {
+		t.Helper()
+		var got IntOrString
+		assert.NoError(t, yaml.Unmarshal([]byte(src), &got))
+		assert.Equal(t, want, got.String())
+	}
+
+	f(`0`, "0")
+	f(`"0"`, "0")
+	f(`15:13`, "15:13")
+}
+
 func TestUseProxyProtocol(t *testing.T) {
 	type opts struct {
 		args     map[string]string

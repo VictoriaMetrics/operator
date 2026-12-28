@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -505,6 +506,22 @@ func (cr *VMAlert) HasNotifiersConfigured() bool {
 	}
 	_, ok := cr.Spec.ExtraArgs["notifier.config"]
 	return ok
+}
+
+// HasRemoteWriteConfigured reports whether vmalert has a remote write target: spec.remoteWrite,
+// remoteWrite.url passed via extraArgs or the corresponding environment variable.
+// Content of extraEnvsFrom is unknown, so it's assumed to contain remote write url.
+func (cr *VMAlert) HasRemoteWriteConfigured() bool {
+	if cr.Spec.RemoteWrite != nil || len(cr.Spec.ExtraEnvsFrom) > 0 {
+		return true
+	}
+	if _, ok := cr.Spec.ExtraArgs["remoteWrite.url"]; ok {
+		return true
+	}
+	return slices.ContainsFunc(cr.Spec.ExtraEnvs, func(env corev1.EnvVar) bool {
+		// variable name may have a prefix defined by envflag.prefix
+		return strings.HasSuffix(env.Name, "remoteWrite_url")
+	})
 }
 
 func (cr *VMAlert) GetServiceAccountName() string {

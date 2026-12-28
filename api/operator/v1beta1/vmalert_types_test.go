@@ -143,3 +143,47 @@ func TestVMAlert_IsUnmanaged(t *testing.T) {
 		Spec:   VMAlertSpec{SelectAllByDefault: true},
 	}, true)
 }
+
+func TestVMAlert_HasRemoteWriteConfigured(t *testing.T) {
+	f := func(spec VMAlertSpec, want bool) {
+		t.Helper()
+		cr := &VMAlert{Spec: spec}
+		assert.Equal(t, want, cr.HasRemoteWriteConfigured())
+	}
+
+	// not configured
+	f(VMAlertSpec{}, false)
+
+	// remoteRead only
+	f(VMAlertSpec{RemoteRead: &VMAlertRemoteReadSpec{URL: "http://vmsingle:8428"}}, false)
+
+	// unrelated args and envs
+	f(VMAlertSpec{CommonAppsParams: CommonAppsParams{
+		ExtraArgs: map[string]string{"remoteWrite.maxQueueSize": "10"},
+		ExtraEnvs: []corev1.EnvVar{{Name: "TZ", Value: "UTC"}},
+	}}, false)
+
+	// spec.remoteWrite
+	f(VMAlertSpec{RemoteWrite: &VMAlertRemoteWriteSpec{URL: "http://vmsingle:8428"}}, true)
+
+	// extraArgs
+	f(VMAlertSpec{CommonAppsParams: CommonAppsParams{
+		ExtraArgs: map[string]string{"remoteWrite.url": "http://vmsingle:8428"},
+	}}, true)
+
+	// extraEnvs
+	f(VMAlertSpec{CommonAppsParams: CommonAppsParams{
+		ExtraEnvs: []corev1.EnvVar{{Name: "remoteWrite_url", Value: "http://vmsingle:8428"}},
+	}}, true)
+
+	// extraEnvs with envflag.prefix
+	f(VMAlertSpec{CommonAppsParams: CommonAppsParams{
+		ExtraArgs: map[string]string{"envflag.prefix": "VM_"},
+		ExtraEnvs: []corev1.EnvVar{{Name: "VM_remoteWrite_url", Value: "http://vmsingle:8428"}},
+	}}, true)
+
+	// extraEnvsFrom content is unknown
+	f(VMAlertSpec{CommonAppsParams: CommonAppsParams{
+		ExtraEnvsFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{}}},
+	}}, true)
+}

@@ -21,13 +21,14 @@ jobs:
   update:
     name: Update version on sandbox
     runs-on:  vm-runner
+    permissions:
+      contents: read
     steps:
       - name: Checkout operator
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: VictoriaMetrics/operator
           ref: ${{ github.event.inputs.branch }}
-          token: ${{ secrets.VM_BOT_GH_TOKEN }}
           persist-credentials: false
 
       - name: Publish image
@@ -39,24 +40,24 @@ jobs:
           TAG=$IMAGE_TAG make docker-build
           TAG=$IMAGE_TAG make docker-push
 
+      - name: Create App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.VM_OPERATOR_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.VM_OPERATOR_BOT_PRIVATE_KEY }}
+          repositories: VictoriaMetrics/ops
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Checkout ops
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: VictoriaMetrics/ops
           ref: main
-          token: ${{ secrets.VM_BOT_GH_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
           persist-credentials: false
           path: __vm-ops-repo
-
-      - name: Import GPG key
-        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd  # v7.0.0
-        id: import-gpg
-        with:
-          gpg_private_key: ${{ secrets.VM_BOT_GPG_PRIVATE_KEY }}
-          passphrase: ${{ secrets.VM_BOT_PASSPHRASE }}
-          git_user_signingkey: true
-          git_commit_gpgsign: true
-          workdir: __vm-ops-repo
 
       - name: Update operator version on sandbox
         id: update
@@ -72,10 +73,10 @@ jobs:
           add-paths: ${{ steps.update.outputs.OPERATOR_PATH }}
           commit-message: Automatic update operator version on sandbox from ${{ github.repository }}@${{ env.IMAGE_TAG }}
           signoff: true
-          committer: "Github Actions <${{ steps.import-gpg.outputs.email }}>"
+          sign-commits: true
           path: __vm-ops-repo
           branch: sandbox-operator-release-automation
-          token: ${{ secrets.VM_BOT_GH_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
           delete-branch: true
           title: 'sandbox: update operator ${{ env.IMAGE_TAG }}'
           body: |

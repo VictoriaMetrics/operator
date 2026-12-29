@@ -1,0 +1,18 @@
+name: Release
+
+# Probe: named Release so a successful pull_request run can trigger the
+# workflow_run consumer operatorhub.yaml (which listens to the Release workflow).
+on:
+  pull_request:
+    branches:
+      - master
+
+permissions: {}
+
+jobs:
+  probe:
+    name: Release probe
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe
+        run: echo "release workflow probe from pull_request"

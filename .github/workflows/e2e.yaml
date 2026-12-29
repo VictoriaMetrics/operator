@@ -1,3 +1,4 @@
+# CI trigger probe: pull_request label / review / workflow_run paths
 name: E2E
 # Runs e2e tests against a kind cluster:
 # - on pushes to master;
